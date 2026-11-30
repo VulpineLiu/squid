@@ -442,6 +442,7 @@ impl AppInfo {
     pub fn key(&self) -> String {
         self.bundle_id
             .clone()
+            .or_else(|| self.reg_key.clone())
             .unwrap_or_else(|| self.path.to_string_lossy().into_owned())
     }
 }

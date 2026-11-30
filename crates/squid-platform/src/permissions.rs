@@ -1233,6 +1233,14 @@ mod windows {
                 }
             }
         }
+        // The scanner already resolved a usable icon file (DisplayIcon, the
+        // uninstaller, or the executable) for installs whose raw registry
+        // value is missing or unparsable.
+        if let Some(source) = app.icon_source.as_deref() {
+            if let Some(icon) = exe_icon_png(&source.to_string_lossy(), 0) {
+                return Some(icon);
+            }
+        }
         let target = primary_executable(app)?;
         exe_icon_png(&target, 0)
     }

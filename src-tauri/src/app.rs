@@ -1037,8 +1037,23 @@ pub async fn tweaks_restore_all() -> Result<Vec<String>, String> {
 pub struct AppEntry {
     #[serde(flatten)]
     app: AppInfo,
-    /// `data:image/png;base64,…` of the app's icon (Windows only).
+    /// `data:image/png;base64,…` of the app's icon.
     icon: Option<String>,
+}
+
+fn app_icon_png(entry: &AppInfo) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        squid_platform::permissions::app_icon(entry)
+    }
+    #[cfg(not(windows))]
+    {
+        squid_platform::apps::icon_png(entry, 64)
+    }
+}
+
+fn app_icon_data_url(entry: &AppInfo) -> Option<String> {
+    app_icon_png(entry).map(|png| format!("data:image/png;base64,{}", STANDARD.encode(png)))
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -1066,12 +1081,7 @@ pub async fn apps_scan(app: AppHandle, job_id: String) -> Result<AppsView, Strin
             .map(|entry| {
                 let icon = icons
                     .entry(entry.key())
-                    .or_insert_with(|| {
-                        squid_platform::permissions::app_icon(entry).map(|png| {
-                            use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
-                            format!("data:image/png;base64,{}", B64.encode(&png))
-                        })
-                    })
+                    .or_insert_with(|| app_icon_data_url(entry))
                     .clone();
                 AppEntry {
                     app: entry.clone(),
@@ -1115,10 +1125,9 @@ pub async fn app_icon(app: AppHandle, app_key: String) -> Result<Option<String>,
     let Some(chosen) = chosen else {
         return Ok(None);
     };
-    let png =
-        tauri::async_runtime::spawn_blocking(move || squid_platform::apps::icon_png(&chosen, 64))
-            .await
-            .map_err(|error| format!("Could not read the application icon: {error}"))?;
+    let png = tauri::async_runtime::spawn_blocking(move || app_icon_png(&chosen))
+        .await
+        .map_err(|error| format!("Could not read the application icon: {error}"))?;
     let icon = png.map(|bytes| format!("data:image/png;base64,{}", STANDARD.encode(bytes)));
     AppState::lock(&app.state::<AppState>().app_icons)?.insert(app_key, icon.clone());
     Ok(icon)

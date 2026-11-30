@@ -172,6 +172,10 @@ export interface AppInfo {
   icon?: string | null;
 }
 
+export function appKey(app: Pick<AppInfo, "bundle_id" | "reg_key" | "path">): string {
+  return app.bundle_id || app.reg_key || app.path;
+}
+
 export interface AppsResult {
   apps: AppInfo[];
   total: number;

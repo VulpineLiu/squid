@@ -48,10 +48,21 @@ fn open_uninstall_hives() -> Vec<(RegKey, &'static str, &'static str)> {
 /// record whose product state is Unknown/Broken/Removed means the MSI
 /// package itself is gone — the record is an orphan no msiexec can honour.
 mod msi {
+    use std::path::PathBuf;
+
     #[link(name = "msi")]
     extern "system" {
         fn MsiQueryProductStateW(product: *const u16) -> i32;
+        fn MsiGetProductInfoW(
+            product: *const u16,
+            property: *const u16,
+            value: *mut u16,
+            value_len: *mut u32,
+        ) -> u32;
     }
+
+    const ERROR_SUCCESS: u32 = 0;
+    const ERROR_MORE_DATA: u32 = 234;
 
     // INSTALLSTATE: 0 Unknown, 1 Broken, 2 Advertised, 3 Removed,
     // 4 Installed, 5 Local, 6 Source, 7 Default.
@@ -64,6 +75,42 @@ mod msi {
         let normalized = guid.to_ascii_uppercase();
         let state = unsafe { MsiQueryProductStateW(wide(&normalized).as_ptr()) };
         matches!(state, 0 | 1 | 3)
+    }
+
+    /// The install folder recorded by Windows Installer. Some packages omit
+    /// `InstallLocation` from the registry but still expose it here, which is
+    /// what keeps their row from showing 0 KB and gives the uninstall plan a
+    /// real target.
+    pub fn install_location(guid: &str) -> Option<PathBuf> {
+        let product = wide(&guid.to_ascii_uppercase());
+        let property = wide("InstallLocation");
+        let mut buffer = vec![0u16; 260];
+        let mut length = buffer.len() as u32;
+        let mut status = unsafe {
+            MsiGetProductInfoW(
+                product.as_ptr(),
+                property.as_ptr(),
+                buffer.as_mut_ptr(),
+                &mut length,
+            )
+        };
+        if status == ERROR_MORE_DATA {
+            buffer.resize(length as usize, 0);
+            status = unsafe {
+                MsiGetProductInfoW(
+                    product.as_ptr(),
+                    property.as_ptr(),
+                    buffer.as_mut_ptr(),
+                    &mut length,
+                )
+            };
+        }
+        if status != ERROR_SUCCESS || length == 0 {
+            return None;
+        }
+        let text = String::from_utf16_lossy(&buffer[..length as usize]);
+        let text = text.trim().trim_matches('"').trim();
+        (!text.is_empty()).then(|| PathBuf::from(super::expand_env_vars(text)))
     }
 }
 
@@ -163,6 +210,161 @@ fn dword_value(key: &RegKey, name: &str) -> Option<u32> {
     key.get_value::<u32, _>(name).ok()
 }
 
+/// `EstimatedSize` is documented as a DWORD in KB, but some installers write
+/// it as a string. Read both; zero is treated as "not reported" so the caller
+/// can measure the install folder instead.
+fn estimated_size_kb(key: &RegKey) -> Option<u64> {
+    if let Ok(kb) = key.get_value::<u32, _>("EstimatedSize") {
+        if kb > 0 {
+            return Some(u64::from(kb));
+        }
+    }
+    if let Ok(kb) = key.get_value::<u64, _>("EstimatedSize") {
+        if kb > 0 {
+            return Some(kb);
+        }
+    }
+    if let Ok(text) = key.get_value::<String, _>("EstimatedSize") {
+        let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
+        if let Ok(kb) = digits.parse::<u64>() {
+            if kb > 0 {
+                return Some(kb);
+            }
+        }
+    }
+    None
+}
+
+/// Expand the `%VAR%` spellings installers commonly write into registry paths.
+fn expand_env_vars(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let name = &after[..end];
+        match std::env::var(name) {
+            Ok(value) => out.push_str(&value),
+            Err(_) => {
+                out.push('%');
+                out.push_str(name);
+                out.push('%');
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A directory that is specific enough to be an application's install root.
+/// Never return a drive root, Program Files itself, or a Windows system folder:
+/// those are shared by every app and must not become an uninstall target.
+fn plausible_install_dir(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() || !path.is_dir() {
+        return None;
+    }
+    let lower = path
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_lowercase();
+    if lower.len() <= 3 {
+        return None;
+    }
+    for key in [
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "SystemRoot",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "ProgramData",
+    ] {
+        let Ok(root) = std::env::var(key) else {
+            continue;
+        };
+        let root = root.trim_end_matches(['\\', '/']).to_lowercase();
+        if lower == root {
+            return None;
+        }
+        if key == "SystemRoot"
+            && (lower.starts_with(&format!("{root}\\system32"))
+                || lower.starts_with(&format!("{root}\\syswow64"))
+                || lower.starts_with(&format!("{root}\\installer")))
+        {
+            return None;
+        }
+    }
+    Some(path.to_path_buf())
+}
+
+/// Whether the app's uninstall registry record still exists.
+pub fn uninstall_record_exists(reg_key: &str) -> bool {
+    let Some((tag, name)) = reg_key.split_once('|') else {
+        return false;
+    };
+    let path = format!(r"{UNINSTALL_SUBKEY}\{name}");
+    match tag {
+        "HKCU" => RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags(&path, KEY_READ)
+            .is_ok(),
+        "HKLM64" => RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey_with_flags(&path, KEY_READ | KEY_WOW64_64KEY)
+            .is_ok(),
+        "HKLM32" => RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey_with_flags(&path, KEY_READ | KEY_WOW64_32KEY)
+            .is_ok(),
+        _ => false,
+    }
+}
+
+/// Run the uninstaller the app registered with Windows. MSI entries often use
+/// `/I{GUID}` for "modify/install"; `/X` is the uninstall verb. Non-MSI
+/// commands are passed to `cmd.exe` exactly as recorded so vendor-specific
+/// flags survive.
+fn run_uninstaller(app: &AppInfo) -> std::result::Result<(), String> {
+    let raw = app
+        .uninstall_string
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "应用没有提供卸载命令".to_string())?;
+    let mut command = if let Some(guid) = msi_guid(raw) {
+        let mut command = Command::new("msiexec.exe");
+        command.args(["/x", guid, "/qb", "/norestart"]);
+        command
+    } else {
+        let mut command = Command::new("cmd.exe");
+        command.args(["/C", raw]);
+        command
+    };
+    let cwd = if app.path.is_dir() {
+        Some(app.path.clone())
+    } else {
+        app.path.parent().map(Path::to_path_buf)
+    };
+    if let Some(cwd) = cwd.filter(|path| path.is_dir()) {
+        command.current_dir(cwd);
+    }
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(0x0800_0000); // no console flash
+    let status = command
+        .status()
+        .map_err(|error| format!("无法启动卸载程序：{error}"))?;
+    // 3010/1641 are success-with-reboot-required codes from msiexec and
+    // installers built on it; treating them as failures made a completed
+    // uninstall look broken.
+    let code = status.code().unwrap_or(-1);
+    if status.success() || matches!(code, 3010 | 1641) {
+        Ok(())
+    } else {
+        Err(format!("卸载程序退出码 {code}"))
+    }
+}
+
 /// The registry's `ProductName` freezes at "Windows 10 …" on every machine
 /// upgraded from 10 (Microsoft documents it as unreliable); Windows 11 keeps
 /// reporting API version 10.0 too. The build number is the real signal:
@@ -245,7 +447,8 @@ fn days_since_epoch(y: i32, m: u32, d: u32) -> Option<u64> {
 
 /// Strip surrounding quotes and `cmd /c` wrappers from an uninstall string.
 fn uninstall_program(uninstall_string: &str) -> Option<PathBuf> {
-    let s = uninstall_string.trim();
+    let expanded = expand_env_vars(uninstall_string.trim());
+    let s = expanded.as_str();
     let path_part = if s.starts_with('"') {
         s.strip_prefix('"')?.split('"').next()?
     } else {
@@ -254,14 +457,14 @@ fn uninstall_program(uninstall_string: &str) -> Option<PathBuf> {
         s.split_whitespace().next()?
     };
     let candidate = PathBuf::from(path_part);
-    candidate.exists().then_some(candidate)
+    (candidate.is_absolute() && candidate.exists()).then_some(candidate)
 }
 
 /// `DisplayIcon` is a path with an optional icon index, usually quoted:
 /// `"C:\Program Files\App\app.exe",0`. The file manager accepts the path
 /// without the index and returns the application's default icon.
 fn display_icon_path(value: Option<String>) -> Option<PathBuf> {
-    let raw = value?.trim().to_string();
+    let raw = expand_env_vars(value?.trim());
     let unquoted = raw
         .strip_prefix('"')
         .and_then(|value| value.split('"').next())
@@ -387,59 +590,95 @@ impl Platform for Windows {
                 ) {
                     continue;
                 }
-                let install_location = str_value(&key, "InstallLocation")
-                    .map(|l| l.trim_matches('"').to_string())
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_dir());
+                let display_icon = str_value(&key, "DisplayIcon");
                 let uninstall_string = str_value(&key, "UninstallString");
-                let path = install_location
+                let guid = uninstall_string.as_deref().and_then(msi_guid);
+                let install_location = str_value(&key, "InstallLocation")
+                    .map(|location| {
+                        PathBuf::from(expand_env_vars(location.trim().trim_matches('"')))
+                    })
+                    .and_then(|path| plausible_install_dir(&path));
+                let msi_location = guid
+                    .and_then(msi::install_location)
+                    .and_then(|path| plausible_install_dir(&path));
+                let uninstaller = uninstall_string.as_deref().and_then(uninstall_program);
+                let icon_file = display_icon_path(display_icon.clone());
+                let install_dir = install_location
                     .clone()
-                    .or_else(|| uninstall_string.as_deref().and_then(uninstall_program))
+                    .or(msi_location)
+                    .or_else(|| {
+                        icon_file
+                            .as_ref()
+                            .and_then(|path| path.parent())
+                            .and_then(plausible_install_dir)
+                    })
+                    .or_else(|| {
+                        uninstaller
+                            .as_ref()
+                            .and_then(|path| path.parent())
+                            .and_then(plausible_install_dir)
+                    });
+                // Prefer the install folder; fall back to the uninstaller or
+                // the icon binary so the plan always points at something the
+                // user recognises rather than an empty path.
+                let path = install_dir
+                    .clone()
+                    .or_else(|| uninstaller.clone())
+                    .or_else(|| icon_file.clone())
                     .unwrap_or_default();
-                let running_app = install_location
+                let running_app = install_dir
                     .as_ref()
-                    .map(|loc| {
-                        let loc = loc.to_string_lossy().to_lowercase();
-                        running.iter().any(|exe| exe.starts_with(&loc))
+                    .map(|location| {
+                        let location = location.to_string_lossy().to_lowercase();
+                        running.iter().any(|exe| exe.starts_with(&location))
                     })
                     .unwrap_or(false);
                 // 安装不完整 detection (MangoDisk's cross-check): the record
                 // exists but the product cannot be found any more — the MSI
                 // state says gone, or neither the install folder nor the
                 // uninstaller binary is on disk.
-                let dead = match uninstall_string.as_deref().and_then(msi_guid) {
+                let uninstaller_gone = uninstaller
+                    .as_ref()
+                    .map(|exe| !exe.exists())
+                    .unwrap_or(true);
+                let dead = match guid {
                     Some(guid) => msi::product_broken(guid),
-                    None => {
-                        let uninstaller_gone = uninstall_string
-                            .as_deref()
-                            .and_then(uninstall_program)
-                            .map(|exe| !exe.exists())
-                            .unwrap_or(true);
-                        install_location.is_none() && uninstaller_gone
-                    }
+                    None => !path.exists() && uninstaller_gone,
                 };
                 // Size: Windows installers report EstimatedSize (KB) for
                 // Add/Remove Programs — the same number Settings shows.
                 // Absent that, measure the install folder when asked.
-                let size = match dword_value(&key, "EstimatedSize") {
-                    Some(kb) => Bytes(u64::from(kb) * 1024),
-                    None if size => install_location
-                        .as_ref()
-                        .map(|loc| {
-                            squid_core::fs::measure(loc, squid_core::ItemKind::Path).allocated
-                        })
-                        .unwrap_or_default(),
-                    None => Bytes::ZERO,
-                };
+                let size = estimated_size_kb(&key)
+                    .map(|kb| Bytes(kb.saturating_mul(1024)))
+                    .or_else(|| {
+                        if !size {
+                            return None;
+                        }
+                        let target = install_dir
+                            .as_ref()
+                            .or_else(|| path.is_file().then_some(&path))?;
+                        let kind = if target.is_dir() {
+                            squid_core::ItemKind::Path
+                        } else {
+                            squid_core::ItemKind::File
+                        };
+                        Some(squid_core::fs::measure(target, kind).allocated)
+                    })
+                    .unwrap_or_default();
                 let mut source = package_source(&path, source);
                 if dead {
                     source.push_str(" · 安装不完整");
                 }
+                let icon_source = icon_file
+                    .clone()
+                    .or_else(|| path.is_file().then(|| path.clone()));
                 apps.push(AppInfo {
                     name: display_name,
                     bundle_id: None,
                     path,
-                    icon_source: display_icon_path(str_value(&key, "DisplayIcon")),
+                    // `icon_source` is the lazy path used by the shared icon
+                    // helper; a file path is enough there.
+                    icon_source,
                     version: str_value(&key, "DisplayVersion"),
                     size,
                     source,
@@ -447,7 +686,7 @@ impl Platform for Windows {
                     has_sibling_install: false,
                     publisher: str_value(&key, "Publisher"),
                     installed_ms: install_date_ms(str_value(&key, "InstallDate")),
-                    display_icon: str_value(&key, "DisplayIcon"),
+                    display_icon,
                     uninstall_string,
                     reg_key: Some(format!("{tag}|{name}")),
                     dead,
@@ -472,14 +711,53 @@ impl Platform for Windows {
     }
     fn prepare_uninstall(&self, app: &AppInfo) -> LifecycleReport {
         let mut report = LifecycleReport::default();
-        report.warnings.push(format!(
-            "{} ships its own uninstaller; squid only removes leftover data on Windows",
-            app.name
-        ));
+        if app
+            .uninstall_string
+            .as_deref()
+            .is_some_and(|raw| !raw.trim().is_empty())
+        {
+            match run_uninstaller(app) {
+                Ok(()) => {
+                    report
+                        .notes
+                        .push(format!("已运行 {} 的系统卸载程序", app.name));
+                }
+                Err(error) => report.warnings.push(format!(
+                    "系统卸载程序未能完成：{error}。Squid 将继续清理已选中的残留。"
+                )),
+            }
+            return report;
+        }
+        report
+            .warnings
+            .push("该应用没有提供卸载命令，Squid 只会移除已选中的文件。".into());
         report
     }
-    fn finish_uninstall(&self, _app: &AppInfo, _removed: &[PathBuf]) -> LifecycleReport {
-        LifecycleReport::default()
+    fn finish_uninstall(&self, app: &AppInfo, _removed: &[PathBuf]) -> LifecycleReport {
+        let mut report = LifecycleReport::default();
+        let bundle_gone = app.path.as_os_str().is_empty() || !app.path.exists();
+        if !bundle_gone {
+            return report;
+        }
+        if let Some(guid) = app.uninstall_string.as_deref().and_then(msi_guid) {
+            if !msi::product_broken(guid) {
+                report
+                    .warnings
+                    .push("系统卸载程序未完成，已保留卸载注册表记录".into());
+                return report;
+            }
+        }
+        if let Some(reg_key) = app.reg_key.as_deref() {
+            if uninstall_record_exists(reg_key) {
+                match remove_uninstall_record(reg_key) {
+                    Ok(()) => report.notes.push("已清除卸载后残留的注册表记录".into()),
+                    Err(error) => report
+                        .warnings
+                        .push(format!("残留注册表记录未能清除：{error}")),
+                }
+            }
+        }
+        report
     }
     fn volumes(&self) -> Result<Vec<Volume>> {
         let system_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());

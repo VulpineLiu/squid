@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useState } from "react";
 import { api, subscribeJobProgress } from "../lib/api";
 import { isCancelled, messageFrom } from "../lib/format";
-import type {
-  AppInfo,
-  DeleteMode,
-  DeleteResult,
-  JobProgress,
-  PlanResult,
+import {
+  appKey,
+  type AppInfo,
+  type DeleteMode,
+  type DeleteResult,
+  type JobProgress,
+  type PlanResult,
 } from "../types";
 
 function jobId(): string {
@@ -27,7 +28,7 @@ export interface AppsWorkspace {
   planSelected: Set<number>;
   summary: DeleteResult | null;
   planSelectedTotal: number;
-  scan: () => Promise<void>;
+  scan: (options?: { keepSummary?: boolean }) => Promise<void>;
   chooseApp: (app: AppInfo | null) => void;
   buildPlan: (app: AppInfo) => Promise<void>;
   togglePlanItem: (index: number) => void;
@@ -54,13 +55,13 @@ export function useAppsWorkspace(): AppsWorkspace {
   const [summary, setSummary] = useState<DeleteResult | null>(null);
   const [activeJob, setActiveJob] = useState<string | null>(null);
 
-  const scan = useCallback(async () => {
-    if (scanning || deleting) return;
+  const scan = useCallback(async (options?: { keepSummary?: boolean }) => {
+    if (scanning) return;
     const id = jobId();
     setActiveJob(id);
     setScanning(true);
     setError(null);
-    setSummary(null);
+    if (!options?.keepSummary) setSummary(null);
     const stop = await subscribeJobProgress(id, setProgress);
     try {
       const result = await api.appsScan(id);
@@ -75,7 +76,7 @@ export function useAppsWorkspace(): AppsWorkspace {
       setProgress(null);
       setActiveJob(null);
     }
-  }, [deleting, scanning]);
+  }, [scanning]);
 
   const chooseApp = useCallback((app: AppInfo | null) => {
     setSelectedApp(app);
@@ -94,7 +95,7 @@ export function useAppsWorkspace(): AppsWorkspace {
       setError(null);
       const stop = await subscribeJobProgress(id, setProgress);
       try {
-        const next = await api.appPlan(id, app.bundle_id || app.path);
+        const next = await api.appPlan(id, appKey(app));
         setPlan(next);
         setPlanSelected(
           new Set(
@@ -152,31 +153,34 @@ export function useAppsWorkspace(): AppsWorkspace {
       setDeleting(true);
       setError(null);
       const stop = await subscribeJobProgress(id, setProgress);
+      let result: DeleteResult | null = null;
       try {
-        const result = await api.appUninstall(id, plan.planId, [...planSelected], mode);
+        result = await api.appUninstall(id, plan.planId, [...planSelected], mode);
         setSummary(result);
         setApps((current) =>
           current.filter(
-            (app) =>
-              (app.bundle_id || app.path) !==
-              (plan.app.bundle_id || plan.app.path),
+            (app) => appKey(app) !== appKey(plan.app),
           ),
         );
         setPlan(null);
         setPlanSelected(new Set());
         setSelectedApp(null);
-        return result;
       } catch (reason) {
         if (!isCancelled(reason)) setError(messageFrom(reason));
-        return null;
       } finally {
         stop();
         setDeleting(false);
         setProgress(null);
         setActiveJob(null);
       }
+      if (result) {
+        // The uninstaller and registry cleanup can leave the inventory stale;
+        // refresh it automatically while the result summary stays visible.
+        await scan({ keepSummary: true });
+      }
+      return result;
     },
-    [deleting, plan, planSelected],
+    [deleting, plan, planSelected, scan],
   );
 
   const cancel = useCallback(async () => {

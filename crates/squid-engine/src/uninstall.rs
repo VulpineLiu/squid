@@ -124,9 +124,14 @@ pub fn build_plan(
     }
 
     // 1. The bundle itself.
+    let bundle_kind = if app.path.is_file() {
+        ItemKind::File
+    } else {
+        ItemKind::Path
+    };
     let mut bundle_item = CleanupItem::new(
         app.path.clone(),
-        ItemKind::Path,
+        bundle_kind,
         Category::Leftovers,
         app.name.clone(),
     )
@@ -136,13 +141,28 @@ pub fn build_plan(
         Some(version) => format!("{} · {}", app.source, version),
         None => app.source.clone(),
     });
-    if app.dead || app.path.as_os_str().is_empty() {
+    if app.dead {
         // 安装不完整: there is no bundle to move to the bin — the plan
         // carries only the leftovers and the registry record the page
         // offers to drop.
         bundle_item = bundle_item
             .locked(LockReason::Protected)
             .with_note("程序本体已不存在，仅需清理注册表记录与残留");
+    } else if app.path.as_os_str().is_empty() {
+        // Windows Installer entries can be installed without exposing an
+        // install folder. Keep the row selectable so remove_plan runs the
+        // vendor uninstaller instead of pretending the app is missing.
+        if app
+            .uninstall_string
+            .as_deref()
+            .is_some_and(|raw| !raw.trim().is_empty())
+        {
+            bundle_item.note = Some("由系统卸载程序卸载".into());
+        } else {
+            bundle_item = bundle_item
+                .locked(LockReason::Protected)
+                .with_note("无法定位安装目录，且没有可用的卸载命令");
+        }
     } else if system {
         bundle_item = bundle_item
             .locked(LockReason::Protected)
@@ -151,7 +171,10 @@ pub fn build_plan(
         bundle_item = bundle_item
             .locked(LockReason::AppRunning)
             .with_note("quit the app first");
-    } else if !crate::writable_by_us(&app.path) && !crate::is_root() {
+    } else if !cfg!(windows) && !crate::writable_by_us(&app.path) && !crate::is_root() {
+        // Windows apps in Program Files are not writable by the user, but
+        // their own uninstaller handles elevation. Locking the bundle here
+        // made Squid delete only leftovers and leave the app installed.
         bundle_item = bundle_item.locked(LockReason::NotOwned).with_note(format!(
             "{} to remove this copy",
             squid_core::elevation_hint()
@@ -280,7 +303,17 @@ pub fn remove_plan(
     progress: &Progress,
     cancel: &CancelToken,
 ) -> squid_core::Result<DeleteOutcome> {
-    let prepared = engine.platform().prepare_uninstall(&plan.app);
+    // A plan may contain only leftovers. The platform uninstaller belongs to
+    // the app bundle, so run it only when the bundle itself is selected.
+    let uninstalling_app = plan
+        .items
+        .iter()
+        .any(|item| item.selected && item.lock.is_none() && item.rule_id == "uninstall-bundle");
+    let prepared = if uninstalling_app {
+        engine.platform().prepare_uninstall(&plan.app)
+    } else {
+        squid_platform::LifecycleReport::default()
+    };
     for note in &prepared.notes {
         progress.note(note.clone());
     }
@@ -294,8 +327,35 @@ pub fn remove_plan(
         ));
     }
 
-    let job = DeleteJob::new(plan.items.clone(), mode, "squid uninstall");
-    let outcome = delete::execute(engine, &job, progress, cancel)?;
+    // The vendor uninstaller may already have removed some (or all) of the
+    // selected paths. Treat those as removed instead of reporting ENOENT as a
+    // failure — that made a successful Windows uninstall look broken.
+    let mut job_items = Vec::with_capacity(plan.items.len());
+    let mut already_removed: Vec<CleanupItem> = Vec::new();
+    for item in &plan.items {
+        let removable = item.selected && item.lock.is_none();
+        let gone = removable
+            && std::fs::symlink_metadata(&item.path)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+        if gone {
+            already_removed.push(item.clone());
+        } else {
+            job_items.push(item.clone());
+        }
+    }
+    let job = DeleteJob::new(job_items, mode, "squid uninstall");
+    let mut outcome = if job.removable().is_empty() && !already_removed.is_empty() {
+        let mut outcome = DeleteOutcome::default();
+        outcome.summary.mode = Some(mode);
+        outcome
+    } else {
+        delete::execute(engine, &job, progress, cancel)?
+    };
+    for item in already_removed {
+        outcome.summary.freed += item.size;
+        outcome.summary.freed_allocated += item.allocated;
+        outcome.summary.removed += 1;
+    }
 
     let removed: Vec<PathBuf> = outcome
         .summary
@@ -304,7 +364,11 @@ pub fn remove_plan(
         .and_then(squid_core::ledger::load_session)
         .map(|session| session.entries.into_iter().map(|e| e.path).collect())
         .unwrap_or_default();
-    let finished = engine.platform().finish_uninstall(&plan.app, &removed);
+    let finished = if uninstalling_app {
+        engine.platform().finish_uninstall(&plan.app, &removed)
+    } else {
+        squid_platform::LifecycleReport::default()
+    };
     for note in finished.notes {
         progress.note(note);
     }

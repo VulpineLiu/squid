@@ -14,7 +14,7 @@ import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { api } from "../lib/api";
 import { formatBytes, formatCount, messageFrom, shortPath } from "../lib/format";
-import type { AppInfo, DeleteMode } from "../types";
+import { appKey, type AppInfo, type DeleteMode } from "../types";
 import type { AppsWorkspace } from "../hooks/useAppsWorkspace";
 import {
   Badge,
@@ -140,8 +140,8 @@ export function ApplicationsPage({
   const planIcon = useMemo(() => {
     const planApp = workspace.plan?.app;
     if (!planApp) return null;
-    const key = planApp.bundle_id || planApp.path;
-    return workspace.apps.find((a) => (a.bundle_id || a.path) === key)?.icon ?? null;
+    const key = appKey(planApp);
+    return workspace.apps.find((a) => appKey(a) === key)?.icon ?? null;
   }, [workspace.plan, workspace.apps]);
 
   const uninstall = async () => {
@@ -182,14 +182,16 @@ export function ApplicationsPage({
         eyebrow={t("Applications", "应用程序")}
         title={t("Uninstall completely", "卸载，干净彻底")}
         actions={
-          <Button
-            variant={workspace.scanned ? "secondary" : "primary"}
-            icon={<Search size={16} />}
-            onClick={() => void workspace.scan()}
-            disabled={workspace.scanning || workspace.deleting}
-          >
-            {workspace.scanned ? t("Scan again", "重新扫描") : t("Find applications", "查找应用")}
-          </Button>
+          workspace.scanned ? (
+            <Button
+              variant="secondary"
+              icon={<Search size={16} />}
+              onClick={() => void workspace.scan()}
+              disabled={workspace.scanning || workspace.deleting}
+            >
+              {t("Scan again", "重新扫描")}
+            </Button>
+          ) : undefined
         }
       />
 
@@ -241,11 +243,12 @@ export function ApplicationsPage({
             <div className="app-list">
               {apps.map((app) => (
                 <AppRow
-                  key={app.bundle_id || app.path}
+                  key={appKey(app)}
                   app={app}
                   selected={
-                    (workspace.selectedApp?.bundle_id || workspace.selectedApp?.path) ===
-                    (app.bundle_id || app.path)
+                    workspace.selectedApp
+                      ? appKey(workspace.selectedApp) === appKey(app)
+                      : false
                   }
                   onSelect={() => void workspace.buildPlan(app)}
                 />
