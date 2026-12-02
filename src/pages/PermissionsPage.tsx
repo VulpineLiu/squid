@@ -405,15 +405,13 @@ export function PermissionsPage({
                       neutral={software === otherName}
                     />
                   }
-                  title={
-                    <>
-                      {software}
-                      {leftovers.length > 0 ? (
-                        <Badge tone="danger">
-                          {t(`${leftovers.length} leftover`, `${leftovers.length} 个残留`)}
-                        </Badge>
-                      ) : null}
-                    </>
+                  title={software}
+                  tags={
+                    leftovers.length > 0 ? (
+                      <Badge tone="danger">
+                        {t(`${leftovers.length} leftover`, `${leftovers.length} 个残留`)}
+                      </Badge>
+                    ) : undefined
                   }
                   subtitle={
                     allOn

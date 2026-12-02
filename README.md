@@ -10,19 +10,19 @@ Squid 是面向 macOS 与 Windows 的本地系统维护工具。桌面端、CLI 
 
 ## Download / 下载
 
-Latest release: **0.1.15** (2026-11-30).
+Latest release: **0.1.16** (2026-12-02).
 
 | Platform | Package |
 | --- | --- |
-| macOS 12+ | [`Squid-0.1.15-macOS-universal.dmg`](https://git.unissense.tech/mula/nex_squid/raw/branch/releases/Squid-0.1.15-macOS-universal.dmg) |
-| Windows 10/11 x64 | [`Squid-Setup-0.1.15-win-x64.exe`](https://git.unissense.tech/mula/nex_squid/raw/branch/releases/Squid-Setup-0.1.15-win-x64.exe) |
+| macOS 12+ | [`Squid-0.1.16-macOS-universal.dmg`](https://git.unissense.tech/mula/nex_squid/raw/branch/releases/Squid-0.1.16-macOS-universal.dmg) |
+| Windows 10/11 x64 | [`Squid-Setup-0.1.16-win-x64.exe`](https://git.unissense.tech/mula/nex_squid/raw/branch/releases/Squid-Setup-0.1.16-win-x64.exe) |
 
 Installers live on the origin repository's `releases` branch:
 <https://git.unissense.tech/mula/nex_squid/src/branch/releases>
 
-The same installers are attached to the [GitHub release](https://github.com/VulpineLiu/squid/releases/tag/v0.1.15). The GitHub repository does not carry the `releases` branch, and the app's update feed still points at the origin channel.
+The same installers are attached to the [GitHub release](https://github.com/VulpineLiu/squid/releases/tag/v0.1.16). The GitHub repository does not carry the `releases` branch, and the app's update feed still points at the origin channel.
 
-安装包发布在 origin 仓库的 `releases` 分支，并同步附到 [GitHub Release](https://github.com/VulpineLiu/squid/releases/tag/v0.1.15)。GitHub 不承载 `releases` 分支；应用更新仍从 origin 的发布通道检查。
+安装包发布在 origin 仓库的 `releases` 分支，并同步附到 [GitHub Release](https://github.com/VulpineLiu/squid/releases/tag/v0.1.16)。GitHub 不承载 `releases` 分支；应用更新仍从 origin 的发布通道检查。
 
 ## Highlights / 功能
 

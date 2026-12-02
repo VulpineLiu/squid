@@ -328,13 +328,11 @@ export function SettingsPage({
                 "对稀疏和压缩文件优先显示磁盘实际占用。",
               )}
               trailing={
-              <button
-                className={`toggle ${settings.showAllocated ? "is-on" : ""}`}
-                aria-label={t("Report allocated size", "显示磁盘实际占用")}
-                onClick={() => void save({ showAllocated: !settings.showAllocated })}
-              >
-                <span />
-              </button>
+                <Toggle
+                  checked={settings.showAllocated}
+                  onChange={(next) => void save({ showAllocated: next })}
+                  label={t("Report allocated size", "显示磁盘实际占用")}
+                />
               }
             />
             <Row

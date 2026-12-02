@@ -10508,6 +10508,7 @@ html.widget-mode body {
 
 .row.is-clickable {
   border-radius: 10px;
+  cursor: pointer;
   transition: background 0.14s ease;
 }
 
@@ -10579,6 +10580,141 @@ html.widget-mode body {
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
+}
+
+/* Module list rows.
+   Some lists keep their own card shell (a bordered panel, a cream well, an
+   indented tree). The shared .row still owns alignment and typography; these
+   scoped rules only restore that shell's spacing, dividers and state colours,
+   and they never reach into a nested button, toggle or checkbox. */
+.app-list .app-row {
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.app-list .app-row.is-selected {
+  border-color: rgba(var(--nex-primary-rgb), 0.1);
+}
+
+.app-list .app-row .row-trailing > svg {
+  flex: 0 0 auto;
+  color: var(--nex-muted-soft);
+}
+
+.plan-items .plan-item {
+  align-items: flex-start;
+  padding: 8px;
+  border-top: 0;
+  border-radius: 8px;
+}
+
+.app-plan-panel.section {
+  padding: 0;
+}
+
+.plan-items .plan-item.is-locked {
+  cursor: default;
+}
+
+.plan-items .plan-item .row-trailing > b {
+  color: var(--nex-muted);
+  font-size: var(--nex-text-3xs);
+  font-weight: var(--nex-weight-semibold);
+}
+
+.history-entries .history-entry {
+  padding: 6px;
+  border-top: 0;
+}
+
+.history-entries .history-entry .row-trailing > span {
+  color: var(--nex-muted);
+  font-size: var(--nex-text-3xs);
+}
+
+.space-cat > .space-cat-head {
+  padding: 12px 16px;
+  border-radius: 0;
+}
+
+.space-cat > .space-cat-head .row-title {
+  font-weight: var(--nex-weight-semibold);
+}
+
+.space-cat-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.space-cat-items > .space-item,
+.space-cat-items > .space-rule {
+  border-radius: 0;
+}
+
+.space-cat-items > .space-item {
+  padding: 9px 16px 9px 46px;
+}
+
+.space-cat-items > .space-rule {
+  padding: 10px 16px 10px 44px;
+}
+
+.space-cat-items > .space-item:not(:first-child),
+.space-cat-items > .space-rule:not(:first-child) {
+  border-top: 1px solid #f6efe2;
+}
+
+.space-rule-paths .space-item {
+  padding: 9px 16px 9px 74px;
+  border-radius: 0;
+}
+
+.space-rule-paths .space-item:not(:first-child) {
+  border-top: 1px solid #f8f2e6;
+}
+
+.dup-group > .dup-group-head {
+  padding: 9px 13px;
+  border-bottom: 1px solid #f2eade;
+  background: rgba(224, 95, 33, 0.025);
+}
+
+.dup-group.section {
+  padding: 0;
+}
+
+.dup-copies .dup-copy {
+  padding: 5px 13px;
+  border-top: 0;
+}
+
+.dup-copies .dup-copy.is-keep .row-title-text {
+  color: #4b8a55;
+}
+
+.dup-copies .dup-copy.is-keep-picked .row-title-text {
+  color: #9a6f1d;
+}
+
+.bigfiles-list .bigfile-row {
+  padding: 8px 13px;
+  border-top: 0;
+  border-bottom: 1px solid #f2eade;
+  font-size: var(--nex-text-3xs);
+}
+
+.bigfiles-list .bigfile-row:last-child {
+  border-bottom: 0;
+}
+
+.history-card > .history-head,
+.perm-group-card > .perm-group-head {
+  border-radius: 0;
 }
 
 /* Badges — every status pill is one of these five tones. */
