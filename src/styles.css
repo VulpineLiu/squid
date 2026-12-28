@@ -623,7 +623,7 @@ select:focus-visible,
   align-items: flex-start;
   justify-content: space-between;
   gap: 30px;
-  margin-bottom: 25px;
+  margin-bottom: var(--nex-section-gap);
 }
 
 .page-header > div:first-child {
@@ -842,6 +842,11 @@ select:focus-visible,
   transition: background 0.18s ease;
 }
 
+.toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 .toggle > span {
   position: absolute;
   top: 2px;
@@ -885,7 +890,7 @@ select:focus-visible,
   display: flex;
   align-items: center;
   gap: 9px;
-  margin: 0 0 17px;
+  margin: 0 0 var(--nex-section-gap);
   padding: 10px 12px;
   border: 1px solid rgba(217, 62, 73, 0.1);
   border-radius: 11px;
@@ -2091,7 +2096,7 @@ select:focus-visible,
 .apps-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(310px, 0.9fr);
-  gap: 13px;
+  gap: var(--nex-section-gap);
   align-items: start;
 }
 
@@ -2818,7 +2823,7 @@ select:focus-visible,
 .system-gauges {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--nex-section-gap);
 }
 
 .system-gauge-card {
@@ -3030,7 +3035,7 @@ select:focus-visible,
   display: flex;
   align-items: center;
   gap: 15px;
-  margin-top: 12px;
+  margin-top: var(--nex-section-gap);
   padding: 14px 17px;
   border: 1px solid rgba(36, 151, 105, 0.09);
   border-radius: var(--radius-lg);
@@ -3112,8 +3117,8 @@ select:focus-visible,
 .system-lower {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(270px, 0.8fr);
-  gap: 12px;
-  margin-top: 12px;
+  gap: var(--nex-section-gap);
+  margin-top: var(--nex-section-gap);
 }
 
 .process-panel,
@@ -3291,7 +3296,7 @@ select:focus-visible,
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 12px;
+  margin-top: var(--nex-section-gap);
   color: var(--nex-muted);
   font-size: var(--nex-text-3xs);
 }
@@ -9048,7 +9053,7 @@ html.widget-mode body {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: var(--nex-section-gap);
   padding: 12px 15px;
   border: 1px solid var(--nex-line);
   border-radius: var(--radius-lg);
@@ -9128,7 +9133,7 @@ html.widget-mode body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: 13px;
+  gap: var(--nex-section-gap);
 }
 
 .settings-grid > .settings-section {
@@ -9378,14 +9383,10 @@ html.widget-mode body {
   gap: var(--nex-section-gap);
 }
 
-/* A grid gap does not collapse with a margin the way two blocks do, so the
-   header's own clearance would be added to the gap rather than merged with it. */
-.page.is-stacked > .page-header {
-  margin-bottom: 0;
-}
-
-.page.is-stacked > .section {
-  margin-bottom: 0;
+/* A grid gap does not collapse with the margins components carry when used
+   outside a page, so direct page children opt out of their local clearance. */
+.page.is-stacked > * {
+  margin-block: 0;
 }
 
 /* One filter vocabulary: the same chip serves the monitor's tabs, the finding
@@ -10446,7 +10447,7 @@ html.widget-mode body {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin: 0 0 16px;
+  margin: 0 0 var(--nex-section-gap);
 }
 
 .tab {
@@ -10600,7 +10601,7 @@ html.widget-mode body {
 
 /* Section card — the only card shell for grouped content. */
 .section {
-  margin-bottom: 13px;
+  margin-bottom: var(--nex-section-gap);
   padding: 18px;
   border: 1px solid var(--nex-line);
   border-radius: var(--radius-lg);
@@ -11338,7 +11339,7 @@ html.widget-mode body {
 .overview-page .overview-metrics {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 0.85fr);
-  gap: 16px;
+  gap: var(--nex-section-gap);
   align-items: stretch;
   margin-top: var(--nex-section-gap);
 }
@@ -11450,7 +11451,7 @@ html.widget-mode body {
 
 .battery-panel.section {
   display: block;
-  margin-top: 12px;
+  margin-top: var(--nex-section-gap);
 }
 
 .battery-body {

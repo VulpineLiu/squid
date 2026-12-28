@@ -490,6 +490,10 @@ export interface StartupItem {
   signature?: string;
   /** Signer subject when the binary carries a certificate. */
   signer?: string | null;
+  /** False when the platform owns the entry and Squid must not change it. */
+  modifiable?: boolean;
+  /** Why the entry is read-only; translated by the permissions page. */
+  lockReason?: string | null;
 }
 
 export interface ShellExtension {

@@ -37,7 +37,7 @@ export function MaintenanceHubPage({
   // can only answer "not available on this platform".
   if (platform !== "windows") {
     return (
-      <div className="page hub-page">
+      <div className="page is-stacked hub-page">
         <PageHeader title={t("System maintenance", "系统维护")} />
         <EmptyState
           icon={<Wrench size={30} />}
@@ -48,7 +48,7 @@ export function MaintenanceHubPage({
   }
 
   return (
-    <div className="page hub-page">
+    <div className="page is-stacked hub-page">
       <PageHeader
         title={t("System maintenance", "系统维护")}
       />

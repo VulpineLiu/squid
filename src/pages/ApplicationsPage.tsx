@@ -175,7 +175,7 @@ export function ApplicationsPage({
   };
 
   return (
-    <div className="page apps-page">
+    <div className="page is-stacked apps-page">
       <PageHeader
         title={t("Uninstall apps", "应用卸载")}
         actions={

@@ -190,7 +190,7 @@ export function LargeFilesPage({
   const now = Date.now();
 
   return (
-    <div className={`page bigfiles-page ${embedded ? "is-embedded" : ""}`}>
+    <div className={`page is-stacked bigfiles-page ${embedded ? "is-embedded" : ""}`}>
       {embedded ? null : (
         <PageHeader
           title={t("Large files", "大文件")}

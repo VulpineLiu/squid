@@ -137,7 +137,7 @@ fn tray_menu(app: &AppHandle, locale: Locale) -> tauri::Result<Menu<tauri::Wry>>
     let permissions = MenuItem::with_id(
         app,
         "permissions",
-        tray_text(locale, "Startup manager", "启动项管理"),
+        tray_text(locale, "Permissions", "权限管理"),
         true,
         None::<&str>,
     )?;

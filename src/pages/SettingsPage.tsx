@@ -228,7 +228,7 @@ export function SettingsPage({
   };
 
   return (
-    <div className="page settings-page">
+    <div className="page is-stacked settings-page">
       <PageHeader
         title={t("Settings", "设置")}
       />

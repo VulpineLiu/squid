@@ -45,7 +45,7 @@ export function SpaceHubPage({
     setBadges((current) => (current[id] === value ? current : { ...current, [id]: value }));
 
   return (
-    <div className="page hub-page">
+    <div className="page is-stacked hub-page">
       <PageHeader
         title={t("Space cleaning", "空间清理")}
       />

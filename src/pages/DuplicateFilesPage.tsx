@@ -264,7 +264,7 @@ export function DuplicateFilesPage({
   }, [embedded, groups.length, onBadge, t, visibleWasted]);
 
   return (
-    <div className={`page dup-page ${embedded ? "is-embedded" : ""}`}>
+    <div className={`page is-stacked dup-page ${embedded ? "is-embedded" : ""}`}>
       {embedded ? null : (
         <PageHeader
           title={t("Duplicate files", "重复文件")}

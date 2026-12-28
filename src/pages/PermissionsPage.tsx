@@ -58,6 +58,28 @@ function statusChip(
     : [t("Disabled", "已禁用"), "is-off"];
 }
 
+function isLocked(item: StartupItem): boolean {
+  return item.modifiable === false;
+}
+
+function lockLabel(
+  reason: string | null | undefined,
+  t: (en: string, zh: string) => string,
+): string {
+  switch (reason) {
+    case "operatingSystem":
+      return t("Managed by macOS", "由 macOS 管理");
+    case "needsAuthorisation":
+      return t("Needs administrator", "需要管理员权限");
+    case "notWritable":
+      return t("Read only", "只读");
+    case "managedBySystemSettings":
+      return t("Managed in System Settings", "由系统设置管理");
+    default:
+      return t("Not managed", "不支持修改");
+  }
+}
+
 // 启动文件夹 rows are removable by deleting the shortcut; the folder is a
 // nice human landing spot for anything else.
 function rowRevealPath(item: StartupItem): string {
@@ -162,8 +184,8 @@ export function PermissionsPage({
 
   if (!view && workspace.scanning) {
     return (
-      <div className="page">
-        <PageHeader title={t("Startup manager", "启动项管理")} />
+      <div className="page is-stacked">
+        <PageHeader title={t("Permissions", "权限管理")} />
         <div className="perm-loading">
           <RefreshCw size={18} className="perm-spin" />
           <span>{t("Scanning startup items and shell entries…", "正在扫描启动项与系统扩展…")}</span>
@@ -174,8 +196,8 @@ export function PermissionsPage({
 
   if (!view) {
     return (
-      <div className="page">
-        <PageHeader title={t("Startup manager", "启动项管理")} />
+      <div className="page is-stacked">
+        <PageHeader title={t("Permissions", "权限管理")} />
         <EmptyState
           icon={<ShieldCheck size={30} />}
           title={t("Nothing scanned yet", "还没有扫描结果")}
@@ -297,9 +319,9 @@ export function PermissionsPage({
     });
 
   return (
-    <div className="page permissions-page">
+    <div className="page is-stacked permissions-page">
       <PageHeader
-        title={t("Startup manager", "启动项管理")}
+        title={t("Permissions", "权限管理")}
         actions={
           <Button
             variant="secondary"
@@ -313,7 +335,7 @@ export function PermissionsPage({
       />
 
       <Tabs
-        label={t("Startup management sections", "启动项管理分区")}
+        label={t("Permissions sections", "权限管理分区")}
         value={workspace.tab}
         onChange={workspace.setTab}
         items={tabs.map((tab) => ({
@@ -322,6 +344,15 @@ export function PermissionsPage({
           badge: tab.count,
         }))}
       />
+
+      {platform !== "windows" ? (
+        <Notice icon={<ShieldCheck size={13} />}>
+          {t(
+            "macOS lists login items and background LaunchAgents/LaunchDaemons here. Context menus, advanced startup hooks and popup blocking are Windows-only shell features and are not shown.",
+            "macOS 在此统一列出登录项与后台 LaunchAgents/LaunchDaemons；右键菜单、进阶启动项和弹窗拦截属于 Windows 专属系统能力，因此不显示。",
+          )}
+        </Notice>
+      ) : null}
 
       {workspace.error ? (
         <InlineError message={workspace.error} onDismiss={workspace.dismissError} />
@@ -376,10 +407,15 @@ export function PermissionsPage({
           </Toolbar>
           {orderedGroups.map(([software, items]) => {
             const onCount = items.filter((item) => item.enabled && !isLeftover(item)).length;
-            const allOn = onCount === items.length;
+            const toggleable = items.filter((item) => !isLocked(item));
+            const allOn =
+              toggleable.length > 0
+                ? toggleable.every((item) => item.enabled)
+                : onCount === items.length;
             const open = isGroupOpen(software);
-            const groupIds = items.map((item) => item.id);
+            const groupIds = toggleable.map((item) => item.id);
             const leftovers = items.filter(isLeftover);
+            const removableLeftovers = leftovers.filter((item) => !isLocked(item));
             return (
               <div
                 key={software}
@@ -433,7 +469,7 @@ export function PermissionsPage({
                     </span>
                     <Toggle
                       checked={allOn}
-                      disabled={workspace.busyId !== null}
+                      disabled={workspace.busyId !== null || groupIds.length === 0}
                       onChange={(next) => void workspace.toggleStartupGroup(groupIds, next)}
                       label={`${software} ${allOn ? t("disable all", "全部关闭") : t("enable all", "全部开启")}`}
                     />
@@ -446,23 +482,31 @@ export function PermissionsPage({
                     {items.map((item) => {
                       const [statusText, statusTone] = statusChip(item, t);
                       const reveal = rowRevealPath(item);
+                      const locked = isLocked(item);
                       return (
                         <Row
                           key={item.id}
                           leading={<RowIcon icon={item.icon} label={item.name} />}
                           title={item.name}
                           tags={
-                            <Badge
-                              tone={
-                                statusTone === "is-leftover"
-                                  ? "danger"
-                                  : item.enabled
-                                    ? "success"
-                                    : "neutral"
-                              }
-                            >
-                              {statusText}
-                            </Badge>
+                            <>
+                              <Badge
+                                tone={
+                                  statusTone === "is-leftover"
+                                    ? "danger"
+                                    : item.enabled
+                                      ? "success"
+                                      : "neutral"
+                                }
+                              >
+                                {statusText}
+                              </Badge>
+                              {locked ? (
+                                <Badge tone="neutral" title={lockLabel(item.lockReason, t)}>
+                                  {lockLabel(item.lockReason, t)}
+                                </Badge>
+                              ) : null}
+                            </>
                           }
                           subtitle={`${item.sourceLabel} · ${scopeLabel(item.scope, t)}`}
                           detail={
@@ -472,7 +516,7 @@ export function PermissionsPage({
                           busy={workspace.busyId === item.id}
                           trailing={
                             <>
-                              {isLeftover(item) ? (
+                              {isLeftover(item) && !locked ? (
                                 <Button
                                   size="sm"
                                   variant="danger"
@@ -493,9 +537,13 @@ export function PermissionsPage({
                               ) : null}
                               <Toggle
                                 checked={item.enabled}
-                                disabled={workspace.busyId !== null}
+                                disabled={workspace.busyId !== null || locked}
                                 onChange={(next) => void workspace.toggleStartup(item.id, next)}
-                                label={`${item.name} ${item.enabled ? t("disable", "关闭") : t("enable", "开启")}`}
+                                label={
+                                  locked
+                                    ? `${item.name} · ${lockLabel(item.lockReason, t)}`
+                                    : `${item.name} ${item.enabled ? t("disable", "关闭") : t("enable", "开启")}`
+                                }
                               />
                             </>
                           }
@@ -506,21 +554,21 @@ export function PermissionsPage({
                       <Notice
                         tone="danger"
                         icon={<AlertTriangle size={13} />}
-                        actions={
+                        actions={removableLeftovers.length > 0 ? (
                           <Button
                             size="sm"
                             variant="danger"
                             disabled={workspace.busyId !== null}
-                            onClick={() => setRemovingIds(leftovers.map((item) => item.id))}
+                            onClick={() => setRemovingIds(removableLeftovers.map((item) => item.id))}
                           >
-                            {leftovers.length === 1
+                            {removableLeftovers.length === 1
                               ? t("Delete 1 leftover", "删除 1 个残留项")
                               : t(
-                                  `Delete ${leftovers.length} leftovers`,
-                                  `删除 ${leftovers.length} 个残留项`,
+                                  `Delete ${removableLeftovers.length} leftovers`,
+                                  `删除 ${removableLeftovers.length} 个残留项`,
                                 )}
                           </Button>
-                        }
+                        ) : undefined}
                       >
                         {leftovers.length === 1
                           ? t(
@@ -565,8 +613,12 @@ export function PermissionsPage({
               )
         }
         note={t(
-          "Registry values are deleted; Startup-folder shortcuts are removed; tasks are unscheduled; leftover services are set to disabled.",
-          "注册表值将被删除；启动文件夹的快捷方式会被移除；计划任务会被注销；残留服务会改为禁用。",
+          platform === "windows"
+            ? "Registry values are deleted; Startup-folder shortcuts are removed; tasks are unscheduled; leftover services are set to disabled."
+            : "Only the user-owned LaunchAgent plist is removed; program files and system-managed entries are untouched.",
+          platform === "windows"
+            ? "注册表值将被删除；启动文件夹的快捷方式会被移除；计划任务会被注销；残留服务会改为禁用。"
+            : "只删除当前用户拥有的 LaunchAgent plist，不会改动程序文件或系统托管项。",
         )}
         confirmLabel={t("Delete", "删除")}
         cancelLabel={t("Cancel", "取消")}

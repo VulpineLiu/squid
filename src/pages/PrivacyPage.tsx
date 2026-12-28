@@ -152,7 +152,7 @@ export function PrivacyPage({
   };
 
   return (
-    <div className={`page privacy-page ${embedded ? "is-embedded" : ""}`}>
+    <div className={`page is-stacked privacy-page ${embedded ? "is-embedded" : ""}`}>
       {embedded ? null : (
         <PageHeader
           title={t("Privacy cleaning", "隐私清理")}

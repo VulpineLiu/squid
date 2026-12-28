@@ -90,8 +90,8 @@ const NAV_GROUPS: {
     items: [
       {
         id: "permissions",
-        labelEn: "Startup manager",
-        labelZh: "启动项管理",
+        labelEn: "Permissions",
+        labelZh: "权限管理",
         icon: ShieldCheck,
       },
       {
@@ -120,7 +120,7 @@ const PAGE_TITLES: Record<PageId, [string, string]> = {
   overview: ["Overview", "概览"],
   space: ["Space cleaning", "空间清理"],
   applications: ["Uninstall apps", "应用卸载"],
-  permissions: ["Startup manager", "启动项管理"],
+  permissions: ["Permissions", "权限管理"],
   security: ["Security scan", "安全扫描"],
   maintenance: ["System maintenance", "系统维护"],
   system: ["Real-time monitor", "实时监控"],

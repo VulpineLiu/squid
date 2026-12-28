@@ -49,9 +49,8 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 | Daily cleanup | Runs the normal cleanup rule set, groups results by category, supports per-item and per-category selection, Trash or permanent deletion, then offers undo through History |
 | Uninstall apps | Reads installed apps, builds an app-specific removal plan, shows leftover paths and warnings, then uninstalls selected items |
 | Deep Clean | Searches chosen project roots for regenerable build artefacts with Git and file-age protections |
-| Permissions (Windows) | Startup entries from Run keys, startup folders and scheduled tasks; shell context-menu handlers; popup-window rules and the popup watcher |
+| Permissions | Startup entries grouped by application. Windows adds shell context-menu handlers, advanced startup hooks and popup-window rules; macOS lists login items and LaunchAgents/LaunchDaemons with application icons and read-only system entries |
 | Security | XProtect / Defender status, scan coverage, findings by confidence, quarantine and restore, recent security activity |
-| Startup items | LaunchAgents, LaunchDaemons, login items, registry Run keys, startup folders, scheduled tasks and services; disable and re-enable the ones the current user owns |
 | Storage | Measures a chosen folder, exposes the largest children, drills down, and finds the largest files |
 | Real-time monitor | Two tabs. **Performance**: live CPU, memory, network, disk, battery, volume and process data, plus the desktop-widget switch. **Processes**: the whole process table with signature and startup-item columns, and process termination after confirmation |
 | Desktop widget | A borderless desktop-layer monitor opened from Real-time monitor, with status rings, network and disk curves, storage bars, and all settings in a dropdown at the top of the widget |
@@ -61,12 +60,12 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 `⌘1`–`⌘8` on macOS and `Ctrl+1`–`Ctrl+9` on Windows switch screens, in sidebar
 order. On Windows: `1` overview, `2` daily cleanup, `3` uninstall apps,
 `4` deep clean, `5` permissions, `6` storage, `7` real-time monitor,
-`8` security, `9` startup items. macOS omits the Windows-only Permissions
-screen, so `5`–`8` shift up by one.
+`8` security, `9` permissions. macOS omits the Windows-only maintenance
+screens, so later shortcuts shift up.
 
 The sidebar groups these into **Maintenance** (overview, daily cleanup,
-uninstall apps, deep clean, and Permissions on Windows), **Protection**
-(security, startup items) and **Insights** (storage, real-time monitor), with
+uninstall apps, deep clean, and system maintenance on Windows), **Protection**
+(permissions, security) and **Insights** (storage, real-time monitor), with
 History and Settings pinned at the bottom.
 
 The two new screens reuse the interface vocabulary the older screens already
@@ -106,7 +105,7 @@ this page only reads what they report.
 ## Tray
 
 Squid keeps running after its main window is closed. The tray menu can reopen
-the window, start a malware scan, and jump directly to Security, Startup items,
+the window, start a malware scan, and jump directly to Security, Permissions,
 Daily cleanup, Uninstall apps, Deep Clean or the desktop widget. One disabled row
 states the current protection status — the count of unhandled confirmed findings,
 "not scanned yet" before the first scan, and "scanning…" while one is running.
@@ -118,11 +117,13 @@ The tray mark is a transparent monochrome asset. macOS receives it with
 for light and dark appearances instead of pasting a coloured square onto the
 bar. Windows and Linux keep the same silhouette in gray.
 
-## Permissions (Windows)
+## Permissions
 
-The Permissions screen is a Windows-only destination and is hidden from the
-macOS sidebar, where the Startup items screen already covers LaunchAgents,
-LaunchDaemons and login items with the same safety rules. On Windows it lists:
+The Permissions screen lists startup entries grouped by the application that
+owns them. On macOS this includes login items plus user and system
+LaunchAgents/LaunchDaemons; app bundles provide icons, and entries owned by
+macOS or System Settings are shown as read-only instead of offering a toggle
+that cannot persist. On Windows it lists:
 
 - startup entries from `Run` keys, startup folders and scheduled tasks;
 - shell context-menu handlers grouped by file, folder, desktop, drive and
@@ -131,6 +132,13 @@ LaunchDaemons and login items with the same safety rules. On Windows it lists:
 
 Every enable/disable action goes through the backend's inventory; the page never
 submits a raw registry or filesystem path.
+
+Windows shell features are intentionally not mirrored on macOS: Finder has no
+equivalent registry-backed context-menu handler inventory, launchd/login items
+already cover macOS background startup, and macOS has no public global
+top-level-window rules API without Accessibility or automation privileges.
+Those tabs therefore remain hidden on macOS rather than exposing controls that
+cannot work safely.
 
 ## Desktop widget
 

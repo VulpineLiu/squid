@@ -87,7 +87,7 @@ export function OptimizationPage({
   };
 
   return (
-    <div className={`page optimize-page ${embedded ? "is-embedded" : ""}`}>
+    <div className={`page is-stacked optimize-page ${embedded ? "is-embedded" : ""}`}>
       {embedded ? null : (
         <PageHeader
           title={t("System optimization", "系统优化")}

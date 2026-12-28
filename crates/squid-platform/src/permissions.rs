@@ -9,6 +9,10 @@
 
 use serde::{Deserialize, Serialize};
 
+fn default_true() -> bool {
+    true
+}
+
 /// One startup row. `id` encodes the exact source so [`set_startup_enabled`]
 /// can toggle the same object Task Manager / 电脑管家 would.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -63,6 +67,15 @@ pub struct StartupEntry {
     /// Subject of the signing certificate when known.
     #[serde(default)]
     pub signer: Option<String>,
+    /// False when Squid must not change this entry. Windows entries are
+    /// writable through their native mechanisms; macOS system and login items
+    /// are read-only and explain the boundary in `lock_reason`.
+    #[serde(default = "default_true")]
+    pub modifiable: bool,
+    /// `operatingSystem` | `needsAuthorisation` | `notWritable` |
+    /// `managedBySystemSettings` | `notManaged`.
+    #[serde(default)]
+    pub lock_reason: Option<String>,
 }
 
 /// One registered context-menu ("右键菜单") handler.
@@ -186,10 +199,14 @@ pub fn remove_startup_entry(entry: &StartupEntry) -> Result<(), String> {
     {
         windows::remove_startup_entry(entry)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::remove_startup_entry(entry)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = entry;
-        Err("删除启动项仅在 Windows 提供".into())
+        Err("当前平台不支持删除启动项".into())
     }
 }
 
@@ -1377,6 +1394,8 @@ mod windows {
                 },
                 enabled,
                 named: false,
+                modifiable: true,
+                lock_reason: None,
             });
         }
         out
@@ -1432,6 +1451,8 @@ mod windows {
                 },
                 enabled,
                 named: false,
+                modifiable: true,
+                lock_reason: None,
             });
         }
         out
@@ -1487,6 +1508,8 @@ mod windows {
                     scope: "machine".to_string(),
                     enabled: task_settings_enabled(&text),
                     named: false,
+                    modifiable: true,
+                    lock_reason: None,
                 });
             }
         }
@@ -1571,6 +1594,8 @@ mod windows {
                 scope: "machine".to_string(),
                 enabled,
                 named: false,
+                modifiable: true,
+                lock_reason: None,
             });
         }
         out
@@ -1708,6 +1733,8 @@ mod windows {
                 scope: "machine".to_string(),
                 enabled: start == 2,
                 named: false,
+                modifiable: true,
+                lock_reason: None,
             });
         }
         out
@@ -2816,6 +2843,8 @@ mod windows {
                     scope: "machine".into(),
                     enabled: true,
                     named: false,
+                    modifiable: true,
+                    lock_reason: None,
                 }
             }
             let mut entries = vec![
@@ -3091,111 +3120,183 @@ mod windows {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::StartupEntry;
+    use crate::startup::{
+        self, StartupItem, StartupLock, StartupRisk, StartupScope, StartupSource,
+    };
+    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
 
-    const DISABLED_SUFFIX: &str = ".squid-disabled";
+    fn source_key(source: StartupSource) -> &'static str {
+        match source {
+            StartupSource::LaunchAgent => "launchAgent",
+            StartupSource::LaunchDaemon => "launchDaemon",
+            StartupSource::LoginItem => "loginItem",
+            StartupSource::RegistryRun => "registry",
+            StartupSource::StartupFolder => "startupFolder",
+            StartupSource::ScheduledTask => "scheduledTask",
+            StartupSource::Service => "service",
+        }
+    }
 
-    fn agents(dir: &Path, scope: &str, label: &str) -> Vec<StartupEntry> {
-        let mut out = Vec::new();
-        let Ok(read_dir) = std::fs::read_dir(dir) else {
-            return out;
-        };
-        for file in read_dir.filter_map(Result::ok) {
-            let path = file.path();
-            let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
-                continue;
-            };
-            let (stem, enabled) = if let Some(base) = name.strip_suffix(DISABLED_SUFFIX) {
-                (base.to_string(), false)
-            } else if name.ends_with(".plist") {
-                (name.clone(), true)
-            } else {
-                continue;
-            };
-            let readout_path = if enabled {
-                path.clone()
-            } else {
-                PathBuf::from(name.strip_suffix(DISABLED_SUFFIX).unwrap_or(&name))
-            };
-            let label_text = plist::Value::from_file(readout_path)
-                .ok()
-                .and_then(|value| {
-                    let dict = value.as_dictionary()?;
-                    dict.get("Label")
-                        .or_else(|| dict.get("CFBundleIdentifier"))
-                        .and_then(|v| v.as_string())
-                        .map(String::from)
+    fn trigger(source: StartupSource) -> &'static str {
+        match source {
+            StartupSource::LaunchDaemon => "boot",
+            StartupSource::LaunchAgent | StartupSource::LoginItem => "logon",
+            _ => "background",
+        }
+    }
+
+    fn source_label(item: &StartupItem) -> String {
+        if item.source == StartupSource::LoginItem {
+            return "系统设置 › 登录项".to_string();
+        }
+        let path = Path::new(&item.id);
+        let parent = path.parent().unwrap_or(path);
+        parent
+            .strip_prefix(startup::home_dir())
+            .map(|relative| format!("~/{}", relative.display()))
+            .unwrap_or_else(|_| parent.display().to_string())
+    }
+
+    fn lock_key(lock: StartupLock) -> &'static str {
+        match lock {
+            StartupLock::OperatingSystem => "operatingSystem",
+            StartupLock::NeedsAuthorisation => "needsAuthorisation",
+            StartupLock::NotWritable => "notWritable",
+            StartupLock::ManagedBySystemSettings => "managedBySystemSettings",
+            StartupLock::NotManaged => "notManaged",
+        }
+    }
+
+    fn lock_refusal(reason: Option<&str>) -> String {
+        match reason {
+            Some("operatingSystem") => "系统组件由 macOS 管理，Squid 不会修改。".to_string(),
+            Some("needsAuthorisation") => "需要管理员权限才能修改系统级启动项。".to_string(),
+            Some("notWritable") => "当前用户没有修改此启动项的权限。".to_string(),
+            Some("managedBySystemSettings") => {
+                "登录启动项由系统设置管理，请在“系统设置 > 通用 > 登录项”中修改。".to_string()
+            }
+            _ => "Squid 无法修改此启动项。".to_string(),
+        }
+    }
+
+    fn app_bundle(item: &StartupItem) -> Option<PathBuf> {
+        item.owner
+            .as_ref()
+            .and_then(|owner| owner.bundle_path.clone())
+            .or_else(|| {
+                item.program.as_deref().and_then(|program| {
+                    program.ancestors().find_map(|candidate| {
+                        let is_bundle = candidate
+                            .extension()
+                            .and_then(|extension| extension.to_str())
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("app"));
+                        is_bundle.then(|| candidate.to_path_buf())
+                    })
                 })
-                .unwrap_or(stem);
+            })
+    }
+
+    fn bundle_icon(path: &Path) -> Option<Vec<u8>> {
+        if !path.exists() {
+            return None;
+        }
+        let icon = file_icon_provider::get_file_icon(path, 32).ok()?;
+        let mut output = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut output, icon.width, icon.height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().ok()?;
+            writer.write_image_data(&icon.pixels).ok()?;
+        }
+        Some(output)
+    }
+
+    pub(super) fn scan_startup() -> Vec<StartupEntry> {
+        let inventory = startup::inventory();
+        let mut icons: HashMap<PathBuf, Option<Vec<u8>>> = HashMap::new();
+        let mut out = Vec::with_capacity(inventory.items.len());
+        for item in inventory.items {
+            let icon = if item.system_vendor {
+                None
+            } else {
+                app_bundle(&item).and_then(|bundle| {
+                    icons
+                        .entry(bundle.clone())
+                        .or_insert_with(|| bundle_icon(&bundle))
+                        .clone()
+                })
+            };
+            let display_name = item
+                .owner
+                .as_ref()
+                .map(|owner| owner.name.clone())
+                .unwrap_or_else(|| item.name.clone());
+            let named = item.owner.is_some();
+            let target = item
+                .program
+                .as_ref()
+                .map(|program| program.display().to_string())
+                .unwrap_or_default();
+            let target_exists =
+                item.program.is_none() || !item.risks.contains(&StartupRisk::MissingTarget);
+            let signature = if item.signed || item.system_vendor {
+                "vendor"
+            } else if item.program.is_some() {
+                "unsigned"
+            } else {
+                "unknown"
+            };
+            let lock_reason = item.lock.map(lock_key).map(str::to_string);
+            let source_label = source_label(&item);
             out.push(StartupEntry {
-                id: format!("launchAgent|{}", path.display()),
-                name: label_text,
-                command: path.display().to_string(),
-                target: String::new(),
-                target_exists: true,
-                trigger: "logon".to_string(),
-                system_item: false,
-                signature: String::new(),
-                signer: None,
-                display_name: String::new(),
-                icon: None,
-                source: "launchAgent".to_string(),
-                source_label: label.to_string(),
-                scope: scope.to_string(),
-                enabled,
-                named: true,
+                id: item.id,
+                name: item.name,
+                command: item.command,
+                target,
+                target_exists,
+                trigger: trigger(item.source).to_string(),
+                system_item: item.system_vendor,
+                signature: signature.to_string(),
+                signer: item.publisher,
+                display_name,
+                icon,
+                source: source_key(item.source).to_string(),
+                source_label,
+                scope: match item.scope {
+                    StartupScope::User => "currentUser".to_string(),
+                    StartupScope::System => "machine".to_string(),
+                },
+                enabled: !item.disabled,
+                named,
+                modifiable: item.modifiable,
+                lock_reason,
             });
         }
         out
     }
 
-    pub(super) fn scan_startup() -> Vec<StartupEntry> {
-        let home = dirs::home_dir().unwrap_or_default();
-        let mut out = agents(
-            &home.join("Library/LaunchAgents"),
-            "currentUser",
-            "~/Library/LaunchAgents",
-        );
-        out.extend(agents(
-            &PathBuf::from("/Library/LaunchAgents"),
-            "machine",
-            "/Library/LaunchAgents",
-        ));
-        out.extend(agents(
-            &PathBuf::from("/Library/LaunchDaemons"),
-            "machine",
-            "/Library/LaunchDaemons",
-        ));
-        for entry in &mut out {
-            entry.display_name = entry.name.clone();
+    pub(super) fn set_startup_enabled(entry: &StartupEntry, enabled: bool) -> Result<(), String> {
+        if !entry.modifiable {
+            return Err(lock_refusal(entry.lock_reason.as_deref()));
         }
-        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        out
+        startup::set_enabled(&entry.id, enabled).map(|_| ())
     }
 
-    pub(super) fn set_startup_enabled(entry: &StartupEntry, enabled: bool) -> Result<(), String> {
-        let path = entry
-            .id
-            .strip_prefix("launchAgent|")
-            .ok_or("未知的启动项来源")?;
-        let current = PathBuf::from(path);
-        let target = if enabled {
-            let name = current
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_suffix(DISABLED_SUFFIX))
-                .ok_or("当前已是启用状态")?;
-            current.with_file_name(name)
-        } else {
-            PathBuf::from(format!("{path}{DISABLED_SUFFIX}"))
-        };
-        std::fs::rename(&current, &target).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::PermissionDenied {
-                "需要管理员权限才能修改系统级启动项".to_string()
-            } else {
-                format!("{error}")
-            }
-        })
+    pub(super) fn remove_startup_entry(entry: &StartupEntry) -> Result<(), String> {
+        let inventory = startup::inventory();
+        let item = inventory
+            .find(&entry.id)
+            .ok_or_else(|| "这个启动项已经不存在，请重新扫描。".to_string())?;
+        if !item.modifiable {
+            return Err(lock_refusal(item.lock.as_ref().map(|lock| lock_key(*lock))));
+        }
+        if !item.risks.contains(&StartupRisk::MissingTarget) {
+            return Err("只能删除目标程序已不存在的残留启动项。".to_string());
+        }
+        std::fs::remove_file(Path::new(&item.id))
+            .map_err(|error| format!("无法删除残留启动项：{error}"))
     }
 }
 
@@ -3255,6 +3356,8 @@ mod linux {
                 scope: "currentUser".to_string(),
                 enabled,
                 named: true,
+                modifiable: true,
+                lock_reason: None,
             });
         }
         for entry in &mut out {

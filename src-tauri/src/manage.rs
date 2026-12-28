@@ -128,7 +128,7 @@ pub struct StartupView {
     id: String,
     name: String,
     display_name: String,
-    /// `data:image/png;base64,…` of the binary's icon, absent on macOS/Linux.
+    /// `data:image/png;base64,…` of the application or binary icon.
     icon: Option<String>,
     command: String,
     source: String,
@@ -150,6 +150,10 @@ pub struct StartupView {
     signature: String,
     /// Signer subject when the binary carries a certificate.
     signer: Option<String>,
+    /// False when the platform owns the entry and Squid must not change it.
+    modifiable: bool,
+    /// Why the entry is read-only, translated by the page.
+    lock_reason: Option<String>,
 }
 
 impl From<&StartupEntry> for StartupView {
@@ -171,6 +175,8 @@ impl From<&StartupEntry> for StartupView {
             system_item: entry.system_item,
             signature: entry.signature.clone(),
             signer: entry.signer.clone(),
+            modifiable: entry.modifiable,
+            lock_reason: entry.lock_reason.clone(),
         }
     }
 }

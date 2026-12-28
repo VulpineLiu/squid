@@ -121,7 +121,7 @@ export function MaintenancePage({
   );
 
   return (
-    <div className={`page maintenance-page ${embedded ? "is-embedded" : ""}`}>
+    <div className={`page is-stacked maintenance-page ${embedded ? "is-embedded" : ""}`}>
       {embedded ? null : (
         <PageHeader
           title={t("System maintenance", "系统维护")}

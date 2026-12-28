@@ -132,7 +132,7 @@ export function SystemPage({
     : 0;
 
   return (
-    <div className="page system-page">
+    <div className="page is-stacked system-page">
       <PageHeader
         title={t("Real-time monitor", "实时监控")}
         actions={

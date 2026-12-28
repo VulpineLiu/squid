@@ -52,11 +52,11 @@ Both installers are unsigned builds. Verify their exact size and SHA256 against 
 ### Sidebar
 
 - **Maintenance**: Overview, Daily cleanup, Uninstall apps, Deep Clean, Permissions (Windows only)
-- **Protection**: Security, Startup items
+- **Protection**: Permissions, Security
 - **Insights**: Storage, Real-time monitor
 - **Bottom**: History, Settings
 
-Use `⌘1`–`⌘8` on macOS or `Ctrl+1`–`Ctrl+9` on Windows to switch pages in sidebar order. macOS hides the Windows-only Permissions screen, so later pages shift up.
+Use `⌘1`–`⌘8` on macOS or `Ctrl+1`–`Ctrl+9` on Windows to switch pages in sidebar order. macOS hides the Windows-only maintenance screens, so later pages shift up.
 
 ### Daily cleanup
 
@@ -98,10 +98,10 @@ Choose a folder and Squid measures it level by level, listing the largest childr
 - The Security page can trust normal software by publisher, app folder, or advisory class. Confirmed threats are never silently allowlisted.
 - File names, hashes, findings, and quarantined files are never uploaded.
 
-### Startup items and Permissions
+### Permissions
 
-- **Startup items** lists LaunchAgents, LaunchDaemons, login items, registry Run/RunOnce keys, startup folders, scheduled tasks, and services. Entries owned by the current user can be disabled and re-enabled.
-- Windows **Permissions** groups startup entries by app and adds shell context-menu extensions, popup-window rules, and a background watcher.
+- **Permissions** groups startup entries by app. On macOS it lists login items and LaunchAgents/LaunchDaemons, resolves application icons where available, and marks entries managed by macOS or System Settings as read-only. Entries owned by the current user can be disabled and re-enabled.
+- Windows adds registry Run/RunOnce keys, startup folders, scheduled tasks, services, shell context-menu extensions, advanced startup hooks, popup-window rules, and a background watcher.
 
 ### History and undo
 

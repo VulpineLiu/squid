@@ -281,9 +281,14 @@ export function WidgetWindow() {
   };
 
   const persistDragPosition = useCallback(
-    (sequence: number) => {
-      window.setTimeout(() => {
-        if (sequence !== dragSequenceRef.current || dragStartRef.current) return;
+    (sequence: number, delayMs = 350, allowWhileDragging = false) => {
+      const commit = () => {
+        if (
+          sequence !== dragSequenceRef.current ||
+          (!allowWhileDragging && dragStartRef.current)
+        ) {
+          return;
+        }
         void windowRef.current
           ?.outerPosition()
           .then((position) => {
@@ -302,9 +307,65 @@ export function WidgetWindow() {
             });
           })
           .catch(() => undefined);
-      }, 350);
+      };
+      if (delayMs > 0) window.setTimeout(commit, delayMs);
+      else commit();
     },
     [patch],
+  );
+
+  // Windows' native drag loop consumes mouseup, so the DOM event cannot be the
+  // only way a drag gets persisted. Poll while the pointer started on the
+  // titlebar and commit as soon as the window has moved and stayed put.
+  const watchNativeDrag = useCallback(
+    (sequence: number) => {
+      const started = Date.now();
+      let lastSeen: { x: number; y: number } | null = null;
+      let stableTicks = 0;
+      const poll = () => {
+        if (sequence !== dragSequenceRef.current || !dragStartRef.current) return;
+        void windowRef.current
+          ?.outerPosition()
+          .then((position) => {
+            if (sequence !== dragSequenceRef.current || !dragStartRef.current) return;
+            if (!lastPos.current) {
+              lastPos.current = position;
+            }
+            const moved =
+              Math.abs(lastPos.current.x - position.x) >= 5 ||
+              Math.abs(lastPos.current.y - position.y) >= 5;
+            if (moved) {
+              if (
+                lastSeen &&
+                Math.abs(lastSeen.x - position.x) < 2 &&
+                Math.abs(lastSeen.y - position.y) < 2
+              ) {
+                stableTicks += 1;
+              } else {
+                lastSeen = position;
+                stableTicks = 1;
+              }
+              if (stableTicks >= 3) {
+                persistDragPosition(sequence, 0, true);
+                stableTicks = 0;
+                lastSeen = null;
+              }
+            }
+            if (Date.now() - started < 12_000) {
+              window.setTimeout(poll, 120);
+            } else {
+              dragStartRef.current = false;
+            }
+          })
+          .catch(() => {
+            if (sequence === dragSequenceRef.current && dragStartRef.current) {
+              window.setTimeout(poll, 120);
+            }
+          });
+      };
+      window.setTimeout(poll, 120);
+    },
+    [persistDragPosition],
   );
 
   // Persist a *real* drag after the pointer settles (the header is a native
@@ -333,7 +394,10 @@ export function WidgetWindow() {
       dragStartRef.current = Boolean(
         target && !interactive && target.closest("[data-tauri-drag-region]"),
       );
-      if (dragStartRef.current) dragSequenceRef.current += 1;
+      if (dragStartRef.current) {
+        dragSequenceRef.current += 1;
+        watchNativeDrag(dragSequenceRef.current);
+      }
     };
     const onUp = () => {
       if (!dragStartRef.current) return;
@@ -346,7 +410,7 @@ export function WidgetWindow() {
       window.removeEventListener("mousedown", onDown, true);
       window.removeEventListener("mouseup", onUp, true);
     };
-  }, [persistDragPosition]);
+  }, [persistDragPosition, watchNativeDrag]);
 
   // Tao's native drag request can arrive after macOS has already dispatched
   // the mouse-down, so it sees no current NSEvent and returns without moving.

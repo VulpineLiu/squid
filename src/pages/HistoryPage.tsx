@@ -92,7 +92,7 @@ export function HistoryPage() {
   };
 
   return (
-    <div className="page history-page">
+    <div className="page is-stacked history-page">
       <PageHeader
         title={t("History", "历史记录")}
         actions={

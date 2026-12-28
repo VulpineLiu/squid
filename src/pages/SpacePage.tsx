@@ -902,7 +902,7 @@ export function SpacePage({
 
   if (result) {
     return (
-      <div className="page">
+      <div className="page is-stacked">
         <Section
           title={t("Cleaning finished", "清理完成")}
           hint={t(
@@ -979,7 +979,7 @@ export function SpacePage({
   }
 
   return (
-    <div className={`page ${embedded ? "is-embedded" : ""}`}>
+    <div className={`page is-stacked ${embedded ? "is-embedded" : ""}`}>
       {!embedded ? <PageHeader title={t("Space cleaning", "空间清理")} /> : null}
 
       {/* Shared hub toolbar: config items wrap on the left, one big primary

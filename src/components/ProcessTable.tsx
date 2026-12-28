@@ -528,7 +528,7 @@ function ProcessDetailBody({
             <small>{detail.startup.name}</small>
           </div>
           <Button size="sm" variant="ghost" onClick={() => onOpenStartup(detail.startup?.name ?? "")}>
-            {t("Open startup items", "打开启动项页面")}
+            {t("Open permissions", "打开权限管理")}
           </Button>
         </div>
       ) : null}
