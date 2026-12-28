@@ -229,13 +229,15 @@ export function ProcessTable({
 
   return (
     <Section
-      title={t("Processes", "进程")}
+      title={t("Running processes", "运行中的进程")}
       hint={
         rows
-          ? t(
-              `${formatCount(rows.length)} running processes · signature checks are on demand`,
-              `${formatCount(rows.length)} 个运行中的进程 · 签名按需检查`,
-            )
+          ? rows.length === 1
+            ? t("1 running process", "1 个运行中的进程")
+            : t(
+                `${formatCount(rows.length)} running processes`,
+                `${formatCount(rows.length)} 个运行中的进程`,
+              )
           : undefined
       }
     >
@@ -297,7 +299,9 @@ export function ProcessTable({
               <button className="process-group-head" onClick={() => void openDetail(group.rows[0])}>
                 <strong>{group.name}</strong>
                 <small>
-                  {t(`${group.instances} instances`, `${group.instances} 个实例`)}
+                  {group.instances === 1
+                    ? t("1 instance", "1 个实例")
+                    : t(`${group.instances} instances`, `${group.instances} 个实例`)}
                 </small>
                 <span className="pg-cpu">{group.cpu.toFixed(1)}%</span>
                 <span className="pg-memory">{formatMemoryBytes(group.memory)}</span>
@@ -363,7 +367,7 @@ export function ProcessTable({
                       title={
                         row.owned
                           ? t("Stop process", "结束进程")
-                          : t("Not yours to stop", "无权结束")
+                          : t("Insufficient permissions", "权限不足")
                       }
                       disabled={!row.owned}
                       onClick={() => setVictim(row)}

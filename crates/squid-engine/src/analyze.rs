@@ -123,7 +123,8 @@ pub fn explore(
     cancel: &CancelToken,
     progress: &Progress,
 ) -> squid_core::Result<Node> {
-    let info = fs::measure(root, fs::kind_of(root));
+    let info = fs::measure_cancellable(root, fs::kind_of(root), cancel)
+        .ok_or(squid_core::SquidError::Cancelled)?;
     let mut node = Node {
         path: root.to_path_buf(),
         logical: info.logical,
@@ -165,6 +166,7 @@ pub fn expand(
     };
     let mut kids: Vec<(PathBuf, bool)> = Vec::new();
     for entry in entries.flatten() {
+        cancel.check()?;
         let path = entry.path();
         let is_dir = entry
             .file_type()
@@ -203,7 +205,7 @@ pub fn expand(
             Some(targets.len() as u64),
             targets.get(index).map(|(path, _)| path.clone()),
         );
-    });
+    })?;
 
     let mut children: Vec<Node> = targets
         .iter()
@@ -268,6 +270,7 @@ pub fn largest_files(
             continue;
         };
         for entry in entries.flatten() {
+            cancel.check()?;
             let path = entry.path();
             let Ok(meta) = entry.metadata() else {
                 continue;
@@ -363,6 +366,7 @@ pub fn large_files(
             continue;
         };
         for entry in entries.flatten() {
+            cancel.check()?;
             let path = entry.path();
             let Ok(meta) = entry.metadata() else {
                 continue;

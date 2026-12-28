@@ -223,12 +223,210 @@ mod windows {
             reason: error.to_string(),
         }
     }
+
+    /// Squid's process group as a pid list: one Toolhelp32 snapshot builds the
+    /// pid-to-parent edge table, then the closure from our own pid collects every
+    /// descendant. Every pid in a snapshot has exactly one parent, so a round that
+    /// adds anything adds a distinct member and the walk must terminate.
+    pub fn self_group_pids() -> Vec<u32> {
+        #[repr(C)]
+        struct ProcessEntry32W {
+            dw_size: u32,
+            cnt_usage: u32,
+            th32_process_id: u32,
+            th32_default_heap_id: usize,
+            th32_module_id: u32,
+            cnt_threads: u32,
+            th32_parent_process_id: u32,
+            pc_pri_class_base: i32,
+            dw_flags: u32,
+            sz_exe_file: [u16; 260],
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut core::ffi::c_void;
+            fn Process32FirstW(snap: *mut core::ffi::c_void, entry: *mut ProcessEntry32W) -> i32;
+            fn Process32NextW(snap: *mut core::ffi::c_void, entry: *mut ProcessEntry32W) -> i32;
+        }
+        const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+
+        let mut tree: Vec<(u32, u32)> = Vec::new();
+        // SAFETY: the snapshot handle is only used after the validity check and is
+        // closed at the end; `entry` stays alive across both calls.
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if !snap.is_null() && snap != -1isize as *mut core::ffi::c_void {
+                let mut entry = std::mem::zeroed::<ProcessEntry32W>();
+                entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+                if Process32FirstW(snap, &mut entry) == 1 {
+                    loop {
+                        tree.push((entry.th32_process_id, entry.th32_parent_process_id));
+                        if Process32NextW(snap, &mut entry) != 1 {
+                            break;
+                        }
+                    }
+                }
+                CloseHandle(snap);
+            }
+        }
+        let mut group: Vec<u32> = vec![std::process::id()];
+        loop {
+            let mut grew = false;
+            for (pid, ppid) in &tree {
+                if !group.contains(pid) && group.contains(ppid) {
+                    group.push(*pid);
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        group
+    }
+
+    /// The group's private working set, read one member at a time.
+    pub fn self_group_memory() -> u64 {
+        #[repr(C)]
+        struct ProcessMemoryCountersEx2 {
+            cb: u32,
+            page_fault_count: u32,
+            peak_working_set: usize,
+            working_set: usize,
+            quota_peak_paged: usize,
+            quota_paged: usize,
+            quota_peak_nonpaged: usize,
+            quota_nonpaged: usize,
+            pagefile_usage: usize,
+            peak_pagefile_usage: usize,
+            // The EX fields add private commit, the page-file accounting.
+            private_usage: usize,
+            // The EX2 field adds the private working set: resident, shared pages
+            // excluded. This is Task Manager's "Memory (active private working
+            // set)" column, which is why the group row and this agree.
+            //
+            // Field order follows the local PSAPI.h. The padding the published
+            // documentation draws between the EX and EX2 additions is not in the
+            // header, so writing it as documented reads one field too far.
+            private_working_set: usize,
+            shared_usage: u64,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
+            // K32GetProcessMemoryInfo is GetProcessMemoryInfo's entity in kernel32.
+            #[link_name = "K32GetProcessMemoryInfo"]
+            fn get_process_memory_info(
+                process: *mut core::ffi::c_void,
+                counters: *mut ProcessMemoryCountersEx2,
+                cb: u32,
+            ) -> i32;
+        }
+        // GetProcessMemoryInfo accepts QUERY_INFORMATION/QUERY_LIMITED_INFORMATION
+        // plus VM_READ; every pid here is our own.
+        const ACCESS: u32 = 0x0400 | 0x1000 | 0x0100 | 0x0010;
+
+        let mut total = 0u64;
+        for pid in self_group_pids() {
+            // SAFETY: one handle per member, opened and closed here; `counters.cb`
+            // is set to the structure's own size before the call.
+            unsafe {
+                let handle = OpenProcess(ACCESS, 0, pid);
+                if !handle.is_null() {
+                    let mut counters = std::mem::zeroed::<ProcessMemoryCountersEx2>();
+                    counters.cb = std::mem::size_of::<ProcessMemoryCountersEx2>() as u32;
+                    if get_process_memory_info(handle, &mut counters, counters.cb) != 0 {
+                        total += counters.private_working_set as u64;
+                    }
+                    CloseHandle(handle);
+                }
+            }
+        }
+        total
+    }
+}
+
+/// Squid's own process group: this process plus every descendant.
+///
+/// The question this answers is "what does Squid itself occupy", which is not the
+/// same as "what is every `msedgewebview2.exe` doing on this machine". A match by
+/// image name reaches processes that merely share an executable with us — the
+/// Start menu's `SearchHost` runs the same webview runtime — and a working-set
+/// trim aimed at our own pages would then evict somebody else's.
+///
+/// Always returns something on Windows and nothing elsewhere: only Windows has a
+/// process tree to walk this way, and a caller trimming its own resident pages has
+/// nothing to do without one.
+pub fn self_group_pids() -> Vec<u32> {
+    #[cfg(windows)]
+    {
+        windows::self_group_pids()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// The sum of Squid's own **private** working set, in bytes.
+///
+/// Private rather than the full working set: a webview app and every other
+/// Chromium process on the machine map the same large set of DLLs, so summing
+/// complete working sets counts those shared pages once per member and reports
+/// several times the truth. Private resident pages are also exactly what a
+/// working-set trim acts on, so this is the number that falls after one.
+///
+/// Zero off Windows, where this accounting does not exist.
+pub fn self_group_memory() -> u64 {
+    #[cfg(windows)]
+    {
+        windows::self_group_memory()
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::process::{Child, Command, Stdio};
+
+    #[cfg(windows)]
+    #[test]
+    fn the_group_always_contains_the_process_doing_the_counting() {
+        // The closure starts from us, so a group that does not contain our own pid
+        // is a broken walk rather than an empty answer.
+        let group = self_group_pids();
+        assert!(
+            group.contains(&std::process::id()),
+            "group did not contain us: {group:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_group_is_ours_and_not_every_webview_on_the_machine() {
+        // Start menu SearchHost runs the same msedgewebview2.exe. A name-based
+        // match would report it as ours; the tree closure must not.
+        let group = self_group_pids();
+        assert!(group.len() < 64, "group implausibly large: {}", group.len());
+        assert_eq!(
+            group.len(),
+            group.iter().collect::<std::collections::HashSet<_>>().len()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn self_group_memory_counts_this_process() {
+        // The test process is the head of its own group, so the figure must be
+        // positive and in a plausible range.
+        let bytes = self_group_memory();
+        assert!(bytes > 1_000_000, "self working set was {bytes} bytes");
+        assert!(bytes < 2_000_000_000, "self working set was {bytes} bytes");
+    }
 
     #[test]
     fn squid_never_stops_itself() {

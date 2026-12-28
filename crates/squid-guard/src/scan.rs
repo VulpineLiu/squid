@@ -224,7 +224,19 @@ pub fn run(
         }
         let label = paths::pretty(&root);
         progress.phase("collect", label.clone());
-        let walk = collect(&root, mode, context, mode == ScanMode::Custom);
+        let walk = collect(&root, mode, context, mode == ScanMode::Custom, cancel);
+        if cancel.is_cancelled() {
+            return Ok(finished(ReportParts {
+                scan_id,
+                mode,
+                started,
+                cancelled: true,
+                findings: Vec::new(),
+                coverage,
+                examined: 0,
+                cached: 0,
+            }));
+        }
         match walk {
             Ok(Walked { files, skipped }) => {
                 let scanned = files.len();
@@ -239,10 +251,34 @@ pub fn run(
             }
         }
     }
+    if cancel.is_cancelled() {
+        return Ok(finished(ReportParts {
+            scan_id,
+            mode,
+            started,
+            cancelled: true,
+            findings: Vec::new(),
+            coverage,
+            examined: 0,
+            cached: 0,
+        }));
+    }
 
     // Deduplicate: a login item's target is also inside `/Applications`, and one
     // file reported twice with half the evidence each is worse than one row.
     let candidates = merge_candidates(candidates);
+    if cancel.is_cancelled() {
+        return Ok(finished(ReportParts {
+            scan_id,
+            mode,
+            started,
+            cancelled: true,
+            findings: Vec::new(),
+            coverage,
+            examined: 0,
+            cached: 0,
+        }));
+    }
     let total = candidates.len();
     progress.tick(0, Some(total as u64), None);
 
@@ -264,7 +300,7 @@ pub fn run(
     } = context;
 
     for (index, candidate) in candidates.iter().enumerate() {
-        if index % 32 == 0 && cancel.is_cancelled() {
+        if cancel.is_cancelled() {
             let mut report = finished(ReportParts {
                 scan_id: scan_id.clone(),
                 mode,
@@ -314,7 +350,22 @@ pub fn run(
                     hashes,
                     startup,
                     candidate.startup.as_ref(),
+                    cancel,
                 );
+                if cancel.is_cancelled() {
+                    let mut report = finished(ReportParts {
+                        scan_id: scan_id.clone(),
+                        mode,
+                        started,
+                        cancelled: true,
+                        findings,
+                        coverage,
+                        examined,
+                        cached: cached_hits,
+                    });
+                    report.skipped = skipped + (total - index);
+                    return Ok(report);
+                }
                 // Remembering is what makes the second scan fast, so it happens
                 // before the evidence is moved out of the verdict.
                 cache.remember(&identity, judged.clone());
@@ -510,7 +561,11 @@ fn collect(
     mode: ScanMode,
     context: &ScanContext,
     roots_are_targets: bool,
+    cancel: &CancelToken,
 ) -> Result<Walked, (RootOutcome, String)> {
+    if cancel.is_cancelled() {
+        return Err((RootOutcome::Walked, "operation cancelled".into()));
+    }
     if context
         .exclusions
         .iter()
@@ -540,10 +595,16 @@ fn collect(
     let mut skipped = 0_usize;
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
     while let Some((dir, depth)) = stack.pop() {
+        if cancel.is_cancelled() {
+            return Err((RootOutcome::Walked, "operation cancelled".into()));
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
+            if cancel.is_cancelled() {
+                return Err((RootOutcome::Walked, "operation cancelled".into()));
+            }
             let path = entry.path();
             let file_type = match entry.file_type() {
                 Ok(file_type) => file_type,
@@ -761,24 +822,24 @@ const FULL_READ_LIMIT: u64 = 64 * 1024 * 1024;
 const WINDOW: usize = 8 * 1024 * 1024;
 
 impl ReadBytes {
-    fn of(path: &Path, size: u64) -> Option<ReadBytes> {
-        use std::io::{Read, Seek, SeekFrom};
+    fn of(path: &Path, size: u64, cancel: &CancelToken) -> Option<ReadBytes> {
+        use std::io::{Seek, SeekFrom};
+        if cancel.is_cancelled() {
+            return None;
+        }
         let mut file = std::fs::File::open(path).ok()?;
         if size <= FULL_READ_LIMIT {
             let mut bytes = Vec::with_capacity(size as usize);
-            file.read_to_end(&mut bytes).ok()?;
+            read_in_chunks(&mut file, &mut bytes, size, cancel)?;
             return Some(ReadBytes {
                 bytes,
                 complete: true,
             });
         }
         let mut bytes = Vec::with_capacity(WINDOW * 2);
-        file.by_ref()
-            .take(WINDOW as u64)
-            .read_to_end(&mut bytes)
-            .ok()?;
+        read_in_chunks(&mut file, &mut bytes, WINDOW as u64, cancel)?;
         if file.seek(SeekFrom::End(-(WINDOW as i64))).is_ok() {
-            let _ = file.read_to_end(&mut bytes);
+            read_in_chunks(&mut file, &mut bytes, WINDOW as u64, cancel)?;
         }
         Some(ReadBytes {
             bytes,
@@ -790,6 +851,31 @@ impl ReadBytes {
         use sha2::{Digest, Sha256};
         hex::encode(Sha256::digest(&self.bytes))
     }
+}
+
+fn read_in_chunks(
+    reader: &mut impl std::io::Read,
+    bytes: &mut Vec<u8>,
+    limit: u64,
+    cancel: &CancelToken,
+) -> Option<()> {
+    let mut remaining = limit;
+    let mut buffer = [0u8; 64 * 1024];
+    while remaining > 0 {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let wanted = remaining.min(buffer.len() as u64) as usize;
+        match reader.read(&mut buffer[..wanted]) {
+            Ok(0) => break,
+            Ok(read) => {
+                bytes.extend_from_slice(&buffer[..read]);
+                remaining -= read as u64;
+            }
+            Err(_) => return None,
+        }
+    }
+    Some(())
 }
 
 /// Judge one file, from a single read.
@@ -805,8 +891,9 @@ fn judge_file(
     hashes: &HashIndex,
     startup_inventory: &StartupInventory,
     startup: Option<&StartupItem>,
+    cancel: &CancelToken,
 ) -> Hit {
-    let Some(reading) = ReadBytes::of(path, size) else {
+    let Some(reading) = ReadBytes::of(path, size, cancel) else {
         return Hit {
             evidence: Vec::new(),
             sha256: None,
@@ -830,6 +917,13 @@ fn judge_file(
         .any(|item| matches!(item, Evidence::DeniedHash { .. }));
     if !denied {
         evidence.extend(detector.scan_buffer(&reading.bytes));
+    }
+    if cancel.is_cancelled() {
+        return Hit {
+            evidence: Vec::new(),
+            sha256: None,
+            signed: false,
+        };
     }
 
     let signed = squid_platform::trust::has_signature_blob(path);
@@ -1372,6 +1466,11 @@ mod tests {
         )
         .expect("a cancelled scan still returns a report");
         assert!(report.cancelled, "the report must say it was cancelled");
+        let blocked = collect(&fixture.root, ScanMode::Custom, &context, true, &cancel);
+        assert!(
+            blocked.is_err(),
+            "cancellation must interrupt root collection"
+        );
         fixture.cleanup();
     }
 

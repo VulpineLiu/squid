@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as apiClient from "../lib/api";
 import { useI18n } from "../i18n";
-import { agoLabel, formatBytes, formatCount } from "../lib/format";
+import { ageLabel, formatBytes, formatCount } from "../lib/format";
 import { keepIndexOf, useDuplicatesWorkspace } from "../hooks/useDuplicatesWorkspace";
 import {
   Badge,
@@ -88,10 +88,10 @@ function DupGroupCard({
         tags={
           <>
             <Badge tone="neutral">
-              {group.copies.length} {t("copies", "份相同")}
+              {group.copies.length} {t("copies", "份副本")}
             </Badge>
             <Badge tone="warning">
-              {t("wastes", "重复浪费")} {formatBytes(wasted)}
+              {t("Reclaimable", "可释放")} {formatBytes(wasted)}
             </Badge>
             {keepPicked ? (
               <Badge tone="danger">{t("group will be empty", "本组将一份不剩")}</Badge>
@@ -154,10 +154,14 @@ function DupGroupCard({
                   ) : null}
                 </>
               }
-              subtitle={copy.mtimeMs ? agoLabel(copy.mtimeMs, lang) : undefined}
+              subtitle={
+                copy.mtimeMs
+                  ? ageLabel((Date.now() - copy.mtimeMs) / 1000, lang)
+                  : undefined
+              }
               trailing={
                 <IconButton
-                  label={t("Reveal in Explorer", "在文件夹中显示")}
+                  label={t("Show in folder", "在文件夹中显示")}
                   onClick={() =>
                     void apiClient.api.revealPath(copy.path).catch(() => undefined)
                   }
@@ -184,7 +188,7 @@ export function DuplicateFilesPage({
   /** Jump to 历史记录 for an undo. */
   onHistory?: () => void;
 } = {}) {
-  const { t, lang } = useI18n();
+  const { t, lang, bin } = useI18n();
   const { push } = useToast();
   const workspace = useDuplicatesWorkspace();
   const [minSize, setMinSize] = useState(1024 * 1024);
@@ -221,8 +225,8 @@ export function DuplicateFilesPage({
       setCleanDone({ outcome, elapsedMs: Date.now() - startedAt });
       push(
         lang === "zh"
-          ? `已将 ${outcome.removed} 个副本移入回收站（${formatBytes(outcome.freed)}），可在「历史记录」撤销`
-          : `Moved ${outcome.removed} copies to the Recycle Bin (${formatBytes(outcome.freed)}) — undo from History`,
+          ? `已将 ${outcome.removed} 个副本移入${bin}（${formatBytes(outcome.freed)}），可在「历史记录」还原`
+          : `Moved ${outcome.removed} copies to ${bin} (${formatBytes(outcome.freed)}) — restore from History`,
         "success",
       );
     }
@@ -231,6 +235,7 @@ export function DuplicateFilesPage({
   // Totals next to the toolbar follow the *visible* groups: an ignored group
   // stops counting toward what the page offers to reclaim.
   const visibleWasted = groups.reduce((sum, g) => sum + g.size * (g.copies.length - 1), 0);
+  const duplicateCopies = groups.reduce((sum, g) => sum + g.copies.length - 1, 0);
   // Groups whose *kept* copy is checked: deleting those erases the file
   // entirely (every copy goes), which the summary strip and confirm dialog
   // must call out before anything moves to the Recycle Bin.
@@ -246,8 +251,17 @@ export function DuplicateFilesPage({
   // Hub badge: confirmed groups after ignores, or null before a scan.
   useEffect(() => {
     if (!embedded || !onBadge) return;
-    onBadge(groups.length > 0 ? `${groups.length} 组 · ${formatBytes(visibleWasted)}` : null);
-  }, [embedded, groups.length, onBadge, visibleWasted]);
+    onBadge(
+      groups.length > 0
+        ? groups.length === 1
+          ? t(`1 group · ${formatBytes(visibleWasted)}`, `1 组 · ${formatBytes(visibleWasted)}`)
+          : t(
+              `${groups.length} groups · ${formatBytes(visibleWasted)}`,
+              `${groups.length} 组 · ${formatBytes(visibleWasted)}`,
+            )
+        : null,
+    );
+  }, [embedded, groups.length, onBadge, t, visibleWasted]);
 
   return (
     <div className={`page dup-page ${embedded ? "is-embedded" : ""}`}>
@@ -379,11 +393,7 @@ export function DuplicateFilesPage({
       !cleanDone ? (
         <EmptyState
           icon={<FileQuestion size={26} />}
-          title={t("No duplicate scan yet", "还没有扫描过重复文件")}
-          description={t(
-            "Start scan walks your files once; later scans reuse the hash cache and only re-check what changed.",
-            "首次扫描遍历一遍文件；之后的扫描复用哈希缓存，只重算发生变化的文件。",
-          )}
+          title={t("Not scanned yet", "尚未扫描")}
         />
       ) : null}
 
@@ -403,15 +413,17 @@ export function DuplicateFilesPage({
         <>
           <Toolbar>
             <div className="toolbar-copy">
-              {formatCount(groups.length)} {t("groups · duplicate copies", "组 · 重复副本")}{" "}
-              {formatCount(groups.reduce((sum, g) => sum + g.copies.length - 1, 0))} ·{" "}
-              {formatBytes(visibleWasted)}
+              {lang === "zh"
+                ? `${formatCount(groups.length)} 组 · ${formatCount(duplicateCopies)} 个副本 · ${formatBytes(visibleWasted)}`
+                : `${formatCount(groups.length)} ${groups.length === 1 ? "group" : "groups"} · ${formatCount(duplicateCopies)} duplicate ${duplicateCopies === 1 ? "copy" : "copies"} · ${formatBytes(visibleWasted)}`}
               {empties > 0 ? (
                 <b>
-                  {t(
-                    `${formatCount(empties)} group(s) will be fully removed`,
-                    ` · ${formatCount(empties)} 组将一份不剩`,
-                  )}
+                  {empties === 1
+                    ? t(" · 1 group will have no copy left", " · 1 组将一份不剩")
+                    : t(
+                        ` · ${formatCount(empties)} groups will have no copy left`,
+                        ` · ${formatCount(empties)} 组将一份不剩`,
+                      )}
                 </b>
               ) : null}
             </div>
@@ -422,7 +434,7 @@ export function DuplicateFilesPage({
               icon={<Sparkles size={13} />}
               onClick={() => workspace.smartSelect()}
             >
-              {t("Smart pick (keep one per group)", "智能选择（每组保留一份）")}
+              {t("Keep one per group", "每组保留一份")}
             </Button>
             <Button
               variant="ghost"
@@ -434,8 +446,8 @@ export function DuplicateFilesPage({
               }
             >
               {workspace.keepStrategy === "shortest"
-                ? t("keep: shortest path", "保留：路径最短")
-                : t("keep: oldest copy", "保留：最早的一份")}
+                ? t("Keep shortest path", "保留最短路径")
+                : t("Keep oldest copy", "保留最早副本")}
             </Button>
             <Button variant="ghost" size="sm" onClick={workspace.invertSelection}>
               {t("Invert", "反选")}
@@ -474,24 +486,24 @@ export function DuplicateFilesPage({
             >
               <b>
                 {lang === "zh"
-                  ? `将 ${workspace.selectedCount} 个副本（${formatBytes(workspace.selectedBytes)}）移入回收站？`
-                  : `Move ${workspace.selectedCount} copies (${formatBytes(workspace.selectedBytes)}) to the Recycle Bin?`}
+                  ? `将 ${workspace.selectedCount} 个副本（${formatBytes(workspace.selectedBytes)}）移入${bin}？`
+                  : `Move ${workspace.selectedCount} copies (${formatBytes(workspace.selectedBytes)}) to ${bin}?`}
               </b>
               <br />
               {empties > 0
-                ? t(
-                    `${formatCount(empties)} group(s) include the kept copy — they will be deleted entirely!`,
-                    `${formatCount(empties)} 组勾选了最后保留版本——这 ${formatCount(empties)} 组将被完全删除！`,
-                  )
+                ? empties === 1
+                  ? t(
+                      `This group includes the kept copy — every copy will be moved to ${bin}.`,
+                      `本组勾选了最后保留版本——整组副本都会移入${bin}。`,
+                    )
+                  : t(
+                      `These ${formatCount(empties)} groups include the kept copy — every copy will be moved to ${bin}.`,
+                      `这 ${formatCount(empties)} 组勾选了最后保留版本——整组副本都会移入${bin}。`,
+                    )
                 : t(
-                    "Every group keeps at least one copy; a mis-click is one Undo away from History.",
-                    "每组至少保留一份；误删可从「历史记录 → 撤销」找回。",
+                    `Selected copies move to ${bin} and can be restored from History.`,
+                    `所选副本会移入${bin}，可从历史记录还原。`,
                   )}
-              <br />
-              {t(
-                "Deletions land in the Recycle Bin — undo from History.",
-                "删除一律进回收站，可从「历史记录 → 撤销」找回。",
-              )}
             </Notice>
           ) : null}
           <div className="dup-groups">

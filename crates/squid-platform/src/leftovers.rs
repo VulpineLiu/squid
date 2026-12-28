@@ -134,6 +134,9 @@ impl LeftoverIndex {
     pub fn build(roots: &[LeftoverRoot], cancel: &CancelToken) -> Self {
         let mut index = Self::default();
         for root in roots {
+            if cancel.is_cancelled() {
+                break;
+            }
             let mut entries = Vec::new();
             collect(
                 &root.dir,
@@ -221,6 +224,9 @@ fn collect(dir: &Path, depth: usize, out: &mut Vec<Entry>, cancel: &CancelToken)
         return;
     };
     for entry in entries.flatten() {
+        if cancel.is_cancelled() {
+            return;
+        }
         let path = entry.path();
         let Some(name) = entry.file_name().to_str().map(|s| s.to_lowercase()) else {
             continue;

@@ -19,7 +19,7 @@ use std::io;
 #[cfg(not(windows))]
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use walkdir::WalkDir;
 
@@ -202,16 +202,29 @@ fn windows_allocation(path: &Path, meta: &Metadata) -> u64 {
 /// Measure one path. `Contents` skips the directory entry itself so the size
 /// matches what removing its children would free.
 pub fn measure(path: &Path, kind: ItemKind) -> SizeInfo {
+    measure_inner(path, kind, None).unwrap_or_default()
+}
+
+/// Measure one path while letting a long directory walk stop promptly.
+/// `None` means the token was cancelled before the measurement completed.
+pub fn measure_cancellable(path: &Path, kind: ItemKind, cancel: &CancelToken) -> Option<SizeInfo> {
+    measure_inner(path, kind, Some(cancel))
+}
+
+fn measure_inner(path: &Path, kind: ItemKind, cancel: Option<&CancelToken>) -> Option<SizeInfo> {
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return None;
+    }
     let mut info = SizeInfo::default();
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
-        Err(_) => return info,
+        Err(_) => return Some(info),
     };
     if meta.file_type().is_symlink() {
         info.files += 1;
         info.logical += Bytes(meta.len());
         info.newest_write = mtime_secs(&meta);
-        return info;
+        return Some(info);
     }
     match kind {
         ItemKind::File => {
@@ -219,7 +232,7 @@ pub fn measure(path: &Path, kind: ItemKind) -> SizeInfo {
             info.logical += Bytes(meta.len());
             info.allocated += Bytes(allocated_bytes(path, &meta));
             info.newest_write = mtime_secs(&meta);
-            return info;
+            return Some(info);
         }
         ItemKind::Path | ItemKind::Contents => {}
     }
@@ -228,7 +241,7 @@ pub fn measure(path: &Path, kind: ItemKind) -> SizeInfo {
         info.logical += Bytes(meta.len());
         info.allocated += Bytes(allocated_bytes(path, &meta));
         info.newest_write = mtime_secs(&meta);
-        return info;
+        return Some(info);
     }
 
     let min_depth = if kind == ItemKind::Contents { 1 } else { 0 };
@@ -239,6 +252,9 @@ pub fn measure(path: &Path, kind: ItemKind) -> SizeInfo {
         .contents_first(false);
 
     for entry in walker.into_iter() {
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return None;
+        }
         match entry {
             Ok(entry) => {
                 let ft = entry.file_type();
@@ -265,7 +281,7 @@ pub fn measure(path: &Path, kind: ItemKind) -> SizeInfo {
             Err(_) => info.unreadable += 1,
         }
     }
-    info
+    Some(info)
 }
 
 /// Last-modified as unix seconds; 0 when the platform withholds it.
@@ -296,7 +312,8 @@ pub fn measure_all(
     targets: &[(PathBuf, ItemKind)],
     cancel: &CancelToken,
     on_unit: impl Fn(usize, usize, &SizeInfo) + Send + Sync,
-) -> Vec<SizeInfo> {
+) -> Result<Vec<SizeInfo>> {
+    cancel.check()?;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(measure_threads())
         .build();
@@ -306,29 +323,31 @@ pub fn measure_all(
     });
 
     let done = AtomicU64::new(0);
-    let cancelled = AtomicBool::new(false);
     let emit = &on_unit;
 
-    let results: Vec<SizeInfo> = pool.install(|| {
+    let results: Vec<Option<SizeInfo>> = pool.install(|| {
         targets
             .par_iter()
             .enumerate()
             .map(|(index, (path, kind))| {
                 if cancel.is_cancelled() {
-                    cancelled.store(true, Ordering::Relaxed);
-                    return SizeInfo::default();
+                    return None;
                 }
-                let info = measure(path, *kind);
+                let info = measure_cancellable(path, *kind, cancel)?;
                 let completed = done.fetch_add(1, Ordering::Relaxed) as usize + 1;
                 // (target index, completed count): index identifies the unit —
                 // callbacks arrive in completion order under rayon — while the
                 // count drives monotonic progress bars.
                 emit(index, completed, &info);
-                info
+                Some(info)
             })
             .collect()
     });
-    results
+    cancel.check()?;
+    if results.iter().any(Option::is_none) {
+        return Err(SquidError::Cancelled);
+    }
+    Ok(results.into_iter().flatten().collect())
 }
 
 fn measure_threads() -> usize {
@@ -756,6 +775,25 @@ mod tests {
         let contents = measure(root, ItemKind::Contents);
         assert_eq!(contents.files, 1);
         assert!(contents.dirs < whole.dirs);
+    }
+
+    #[test]
+    fn cancellation_interrupts_measurement_instead_of_returning_partial_sizes() {
+        let Some(tmp) = TempRoot::try_new("cancel-measure") else {
+            return;
+        };
+        let root = &tmp.path;
+        fs::create_dir_all(root.join("nested")).unwrap();
+        fs::write(root.join("nested/file.bin"), vec![7u8; 4096]).unwrap();
+
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        assert!(measure_cancellable(root, ItemKind::Path, &cancel).is_none());
+        let error = measure_all(&[(root.clone(), ItemKind::Path)], &cancel, |_, _, _| {
+            panic!("a cancelled target must not report completion")
+        })
+        .expect_err("measure_all must propagate cancellation");
+        assert!(matches!(error, SquidError::Cancelled));
     }
 
     /// A thin-provisioned disk image is the reason `max(logical, allocated)`

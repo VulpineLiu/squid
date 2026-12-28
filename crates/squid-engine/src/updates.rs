@@ -145,6 +145,7 @@ fn sweep(
     blocked: bool,
     out: &mut Vec<CleanupItem>,
     seen: &mut HashSet<PathBuf>,
+    cancel: &squid_core::CancelToken,
 ) {
     let walker = walkdir::WalkDir::new(dir)
         .max_depth(3)
@@ -152,6 +153,9 @@ fn sweep(
         .into_iter()
         .filter_entry(|entry| !entry.file_type().is_symlink());
     for entry in walker.flatten() {
+        if cancel.is_cancelled() {
+            return;
+        }
         if !entry.file_type().is_file() {
             continue;
         }
@@ -218,8 +222,14 @@ pub fn collect(engine: &crate::Engine, cancel: &squid_core::CancelToken) -> Vec<
 
     // Layer A: precise known-app staging folders.
     for app in KNOWN_APPS {
+        if cancel.is_cancelled() {
+            return out;
+        }
         let blocked = !app.process.is_empty() && running.iter().any(|name| name == app.process);
         for root in &roots {
+            if cancel.is_cancelled() {
+                return out;
+            }
             let dir = root.join(app.dir);
             if dir.is_dir() {
                 sweep(
@@ -229,6 +239,7 @@ pub fn collect(engine: &crate::Engine, cancel: &squid_core::CancelToken) -> Vec<
                     blocked,
                     &mut out,
                     &mut seen,
+                    cancel,
                 );
             }
         }
@@ -257,6 +268,9 @@ pub fn collect(engine: &crate::Engine, cancel: &squid_core::CancelToken) -> Vec<
                 continue;
             };
             for sub in subs.flatten() {
+                if cancel.is_cancelled() {
+                    return out;
+                }
                 let name = sub.file_name().to_string_lossy().into_owned();
                 if !UPDATE_DIR_NAMES.contains(&name.to_lowercase().as_str()) || !sub.path().is_dir()
                 {
@@ -269,6 +283,7 @@ pub fn collect(engine: &crate::Engine, cancel: &squid_core::CancelToken) -> Vec<
                     false,
                     &mut out,
                     &mut seen,
+                    cancel,
                 );
             }
         }

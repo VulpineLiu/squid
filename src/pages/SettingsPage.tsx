@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import brandMarkUrl from "../../src-tauri/icons/brand-mark.svg";
+import brandMarkUrl from "../../src-tauri/icons/brand-mark.png";
 import { useI18n } from "../i18n";
 import { api } from "../lib/api";
 import { messageFrom, shortPath } from "../lib/format";
@@ -230,7 +230,7 @@ export function SettingsPage({
   return (
     <div className="page settings-page">
       <PageHeader
-        title={t("Make Squid yours", "按您的方式使用 Squid")}
+        title={t("Settings", "设置")}
       />
 
       {error ? <InlineError message={error} onDismiss={() => setError(null)} /> : null}
@@ -261,14 +261,12 @@ export function SettingsPage({
                 onClick={() => void onLanguageChange("zh")}
                 icon={<Languages size={18} />}
                 title="简体中文"
-                description="Simplified Chinese"
               />
               <ChoiceCard
                 selected={lang === "en"}
                 onClick={() => void onLanguageChange("en")}
                 icon={<Languages size={18} />}
                 title="English"
-                description="English (US)"
               />
             </div>
           </Section>
@@ -277,10 +275,6 @@ export function SettingsPage({
             <Row
               className="is-first"
               title={t("Launch Squid at login", "登录时启动 Squid")}
-              subtitle={t(
-                "Only Squid itself; other apps are managed under Startup items.",
-                "仅 Squid 自身，其他程序请到启动项页面管理。",
-              )}
               trailing={
               <Toggle
                 checked={autostart ?? false}
@@ -316,8 +310,8 @@ export function SettingsPage({
                 icon={<Trash2 size={20} />}
                 title={t("Remove permanently", "永久删除")}
                 description={t(
-                  "No recovery for caches and rebuildable files.",
-                  "缓存与可重建文件无法恢复。",
+                  "Cannot be undone.",
+                  "删除后无法恢复。",
                 )}
               />
             </div>
@@ -355,8 +349,8 @@ export function SettingsPage({
             icon={<ShieldCheck size={16} />}
             title={t("Protected locations", "受保护的位置")}
             hint={t(
-              "Never deleted here, even when a cleanup rule matches. The malware scan still reports inside them.",
-              "这里的内容绝不会被删除。恶意软件扫描仍会检查其中的发现。",
+              "Cleanup never deletes these locations. Security scans still inspect them.",
+              "清理不会删除这些位置，安全扫描仍会检查。",
             )}
           >
             <div className="whitelist-add">
@@ -389,12 +383,12 @@ export function SettingsPage({
                 <span>
                   {audit === null
                     ? t(
-                        "Checking whether each pattern still matches anything…",
-                        "正在核对每条规则是否还命中过内容…",
+                        "Checking rule matches…",
+                        "正在检查规则匹配…",
                       )
                     : t(
-                        `Consumption audit: ${[...audit.values()].filter(Boolean).length} of ${audit.size} pattern(s) matched known cache locations`,
-                        `消费审计：${audit.size} 条规则中 ${[...audit.values()].filter(Boolean).length} 条命中过已知缓存位置`,
+                        `${[...audit.values()].filter(Boolean).length} of ${audit.size} rules matched known locations`,
+                        `${audit.size} 条规则中 ${[...audit.values()].filter(Boolean).length} 条命中过已知位置`,
                       )}
                 </span>
                 <Button
@@ -404,7 +398,7 @@ export function SettingsPage({
                   onClick={() => void runAudit()}
                   disabled={auditing}
                 >
-                  {t("Re-check", "重新检查")}
+                  {t("Recheck", "重新检查")}
                 </Button>
               </div>
             ) : null}
@@ -522,7 +516,7 @@ export function SettingsPage({
                     size="sm"
                     onClick={() => void api.openFullDiskAccessSettings()}
                   >
-                    {t("Open Settings", "打开系统设置")}
+                    {t("Open System Settings", "打开系统设置")}
                   </Button>
                   </div>
                 }

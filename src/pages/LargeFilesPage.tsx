@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as apiClient from "../lib/api";
 import { subscribeJobProgress } from "../lib/api";
 import { useI18n } from "../i18n";
-import { agoLabel, formatBytes, formatCount, messageFrom } from "../lib/format";
+import { ageLabel, formatBytes, formatCount, messageFrom } from "../lib/format";
 import {
   Badge,
   Button,
@@ -71,7 +71,7 @@ export function LargeFilesPage({
   /** Jump to 历史记录 for an undo. */
   onHistory?: () => void;
 } = {}) {
-  const { t, lang } = useI18n();
+  const { t, lang, bin } = useI18n();
   const { push } = useToast();
   const [files, setFiles] = useState<LargeFile[] | null>(null);
   const [scope, setScope] = useState<string[]>([]);
@@ -140,10 +140,13 @@ export function LargeFilesPage({
     if (!embedded || !onBadge) return;
     onBadge(
       visible && visible.length > 0
-        ? `${formatCount(visible.length)} 个 · ${formatBytes(totalBytes)}`
+        ? t(
+            `${formatCount(visible.length)} files · ${formatBytes(totalBytes)}`,
+            `${formatCount(visible.length)} 个 · ${formatBytes(totalBytes)}`,
+          )
         : null,
     );
-  }, [embedded, onBadge, totalBytes, visible]);
+  }, [embedded, onBadge, t, totalBytes, visible]);
 
   const toggle = (path: string) => {
     setPicked((current) => {
@@ -171,8 +174,8 @@ export function LargeFilesPage({
       setCleanDone({ outcome, elapsedMs: Date.now() - startedAt });
       push(
         lang === "zh"
-          ? `已将 ${outcome.removed} 个大文件移入回收站（${formatBytes(outcome.freed)}），可在「历史记录」撤销`
-          : `Moved ${outcome.removed} files to the Recycle Bin (${formatBytes(outcome.freed)})`,
+          ? `已将 ${outcome.removed} 个大文件移入${bin}（${formatBytes(outcome.freed)}），可在「历史记录」还原`
+          : `Moved ${outcome.removed} files to ${bin} (${formatBytes(outcome.freed)}) — restore from History`,
         "success",
       );
     } catch (reason) {
@@ -288,10 +291,10 @@ export function LargeFilesPage({
       {!files && !scanning ? (
         <EmptyState
           icon={<FileQuestion size={26} />}
-          title={t("No large-file scan yet", "还没有扫描过大文件")}
+          title={t("Not scanned yet", "尚未扫描")}
           description={t(
-            "Start scan walks every drive above the size floor; results sort heaviest first.",
-            "点击「开始扫描」按体积门槛遍历所选磁盘，结果从最大往下排。",
+            "Lists files at or above the threshold, largest first.",
+            "按体积门槛列出文件，并从大到小排序。",
           )}
         />
       ) : null}
@@ -315,26 +318,30 @@ export function LargeFilesPage({
                 {formatCount(visible.length)} {t("large files", "个大文件")} ·{" "}
                 <span className="is-accent">{formatBytes(totalBytes)}</span>
               </b>
-              <small>
-                {pickedCount > 0
-                  ? t(
-                      `${pickedCount} selected · ${formatBytes(pickedBytes)} → Recycle Bin`,
-                      `已选 ${pickedCount} 项 · ${formatBytes(pickedBytes)} → 移入回收站`,
-                    )
-                  : t(
-                      "Dormant files (180 days untouched) are tagged; disk images held by Hyper-V/WSL stay locked. Page files are hidden; hiberfil.sys frees via turning hibernation off.",
-                      "长期未修改（180 天+）的文件会带休眠标记；被 Hyper-V/WSL 使用的镜像会锁定。页面文件（pagefile/swapfile）已自动隐藏；hiberfil.sys 可通过关闭休眠释放。",
-                    )}
-              </small>
+              {pickedCount > 0 ? (
+                <small>
+                  {t(
+                    `${pickedCount} selected · ${formatBytes(pickedBytes)} → ${bin}`,
+                    `已选 ${pickedCount} 项 · ${formatBytes(pickedBytes)} → 移入${bin}`,
+                  )}
+                </small>
+              ) : (
+                <small>
+                  {t(
+                    "Dormant: 180 days untouched. Disk images may be in use and are hidden by default.",
+                    "180 天未修改会标记为休眠；可能占用的磁盘镜像默认隐藏。",
+                  )}
+                </small>
+              )}
             </div>
             <div className="toolbar-group">
             <label className="toggle-label">
               <Checkbox
                 checked={hideCritical}
                 onChange={() => setHideCritical((v) => !v)}
-                label={t("Hide system-critical images", "隐藏系统关键镜像")}
+                label={t("Hide disk images", "隐藏磁盘镜像")}
               />
-              <span>{t("Hide system-critical", "隐藏系统关键文件")}</span>
+              <span>{t("Hide disk images", "隐藏磁盘镜像")}</span>
             </label>
             <Button
               variant="danger"
@@ -365,13 +372,13 @@ export function LargeFilesPage({
             >
               <b>
                 {lang === "zh"
-                  ? `将 ${pickedCount} 个大文件（${formatBytes(pickedBytes)}）移入回收站？`
-                  : `Move ${pickedCount} files (${formatBytes(pickedBytes)}) to the Recycle Bin?`}
+                  ? `将 ${pickedCount} 个大文件（${formatBytes(pickedBytes)}）移入${bin}？`
+                  : `Move ${pickedCount} files (${formatBytes(pickedBytes)}) to ${bin}?`}
               </b>
               <br />
               {t(
-                "Undo from History while the Recycle Bin holds them.",
-                "回收站清空前，可随时在「历史记录」撤销。",
+                `Restore from History while they remain in ${bin}.`,
+                `${bin}清空前，可随时在「历史记录」还原。`,
               )}
             </Notice>
           ) : null}
@@ -405,12 +412,12 @@ export function LargeFilesPage({
                     <>
                       {dormant ? (
                         <Badge tone="warning">
-                          {agoLabel(file.modifiedMs, lang)} {t("untouched", "未修改")}
+                          {ageLabel((now - file.modifiedMs) / 1000, lang)}
                         </Badge>
                       ) : null}
                       {file.cloudHint ? (
                         <Badge tone="info">
-                          <Cloud size={11} /> {t("cloud copy?", "网盘可能有副本？")}
+                          <Cloud size={11} /> {t("Cloud copy may exist", "可能有网盘副本")}
                         </Badge>
                       ) : null}
                       {file.maybeMounted ? (
@@ -421,7 +428,7 @@ export function LargeFilesPage({
                             "可能正被 Hyper-V/WSL 使用",
                           )}
                         >
-                          <Lock size={11} /> {t("check in use", "占用检查")}
+                          <Lock size={11} /> {t("Possibly in use", "可能占用")}
                         </Badge>
                       ) : null}
                     </>
@@ -431,7 +438,7 @@ export function LargeFilesPage({
                     <>
                       <span className="bigfile-size">{formatBytes(file.size)}</span>
                       <IconButton
-                        label={t("Reveal in Explorer", "在文件夹中显示")}
+                        label={t("Show in folder", "在文件夹中显示")}
                         onClick={() =>
                           void apiClient.api.revealPath(file.path).catch(() => undefined)
                         }

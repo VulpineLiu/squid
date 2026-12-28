@@ -1,5 +1,4 @@
-/* 桌面小工具 panel widgets: shared between the desktop widget window and the
- * main-window preview. Pure SVG rendering (rings + sparklines), no deps. */
+/* 桌面小工具面板：由悬浮工具栏窗口直接渲染。纯 SVG（圆环 + 曲线），无额外依赖。 */
 import { useMemo, useRef } from "react";
 import { formatBytes, formatMemoryBytes, formatRate, percent } from "../lib/format";
 import type { SystemSnapshot, WidgetPrefs } from "../types";
@@ -118,6 +117,17 @@ export function uptimeFull(seconds: number, zh: boolean): string {
   return zh
     ? `${d} 天 ${h} 时 ${m} 分 ${s} 秒`
     : `${d}d ${h}h ${m}m ${s}s`;
+}
+
+export function uptimeCompact(seconds: number, zh: boolean): string {
+  const d = Math.floor(seconds / 86_400);
+  const h = Math.floor((seconds % 86_400) / 3_600);
+  const m = Math.floor((seconds % 3_600) / 60);
+  const s = Math.floor(seconds % 60);
+  if (d > 0) return zh ? `${d} 天 ${h} 时` : `${d}d ${h}h`;
+  if (h > 0) return zh ? `${h} 时 ${m} 分` : `${h}h ${m}m`;
+  if (m > 0) return zh ? `${m} 分` : `${m}m`;
+  return zh ? `${s} 秒` : `${s}s`;
 }
 
 /* 逻辑核心占用柱状图：整行均分（核心多则柱变窄），柱色 = 占用率在
@@ -240,14 +250,21 @@ export function WidgetPanels({
   return (
     <>
       {prefs.panelRun ? (
-        <div className="wd-card">
+        <div className="wd-card wd-run-card">
           <div className="wd-run">
-            <div className="wd-run-left">
-              <h4>{zh ? "运行状态" : "Status"}</h4>
-              <strong>{snapshot?.host.hostname || "Squid"}</strong>
-              <div className="wd-uptime">
+            <div className="wd-run-head">
+              <div className="wd-run-title">
+                <h4>{zh ? "运行状态" : "Status"}</h4>
+                <span title={snapshot?.host.hostname || "Squid"}>
+                  {snapshot?.host.hostname || "Squid"}
+                </span>
+              </div>
+              <div
+                className="wd-uptime"
+                title={uptimeFull(snapshot?.uptime_secs ?? 0, zh)}
+              >
                 <span>{zh ? "本次运行" : "Uptime"}</span>
-                <b>{uptimeFull(snapshot?.uptime_secs ?? 0, zh)}</b>
+                <b>{uptimeCompact(snapshot?.uptime_secs ?? 0, zh)}</b>
               </div>
             </div>
             <div className="wd-rings">
@@ -263,7 +280,6 @@ export function WidgetPanels({
                 value={memoryPct}
                 color="#2f6bff"
               />
-              <span />
               <Ring
                 label="GPU"
                 sub={gpu === null ? "—" : `${Math.round(gpu)}%`}

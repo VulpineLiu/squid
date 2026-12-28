@@ -3,7 +3,10 @@ import {
   Download,
   LoaderCircle,
   Monitor,
+  PackageOpen,
   RefreshCw,
+  Rss,
+  ShieldCheck,
   Sparkles,
   X,
 } from "lucide-react";
@@ -34,9 +37,17 @@ export function UpdatePanel({
   const status = flow.status;
   const verified = status?.state === "ready";
   const available = status?.state === "available" || verified;
-  const updateStateLabel = verified
-    ? t("Downloaded and verified", "已下载并校验")
-    : t("Update available", "发现新版本");
+  const stateLabel = !status
+    ? t("Not checked yet", "尚未检查")
+    : verified
+      ? t("Downloaded and verified", "已下载并校验")
+      : status.state === "available"
+        ? t("Update available", "发现新版本")
+        : status.state === "current"
+          ? t("You are on the latest version", "已是最新版本")
+          : status.state === "error"
+            ? t("Update check failed", "检查更新失败")
+            : t("No update available", "暂无可用更新");
   const statusError =
     status?.message &&
     (status.state === "error" || status.state === "unavailable")
@@ -78,24 +89,50 @@ export function UpdatePanel({
         />
       </div>
 
-      {available && status ? (
-        <div className="update-status">
-          <div className="update-status-copy">
-            <span className={`update-state is-${status.state}`}>
-              {updateStateLabel}
-            </span>
+      <div className="update-meta">
+        <span className="update-meta-label">
+          <Rss size={13} />
+          {t("Update feed", "更新源")}
+        </span>
+        {status && status.state !== "error" ? (
+          <Badge tone={status.signed ? "success" : "neutral"}>
+            <ShieldCheck size={12} />
+            {status.signed
+              ? t("Signed release", "已签名发布")
+              : t("Unsigned feed", "未签名通道")}
+          </Badge>
+        ) : null}
+        <code title={bootstrap.updateFeedUrl}>
+          {bootstrap.updateFeedUrl || t("No feed configured", "未配置更新源")}
+        </code>
+      </div>
+
+      <div className={`update-status ${available ? "is-active" : ""}`}>
+        <div className="update-status-copy">
+          <span className={`update-state is-${status?.state ?? "idle"}`}>
+            {stateLabel}
+          </span>
+          {available && status ? (
             <span className="update-version-line">
               <strong>Squid {status.currentVersion}</strong>
               <span aria-hidden="true">→</span>
               <b>{status.availableVersion}</b>
             </span>
-          </div>
-          {status.date ? <time>{status.date}</time> : null}
+          ) : null}
         </div>
-      ) : null}
+        {available && status?.date ? <time>{status.date}</time> : null}
+      </div>
 
-      {available && status?.notes ? (
-        <p className="update-notes">{status.notes}</p>
+      {status?.notes ? <p className="update-notes">{status.notes}</p> : null}
+
+      {available && status?.fileName ? (
+        <div className="update-artifact">
+          <PackageOpen size={14} />
+          <span className="update-artifact-name" title={status.fileName}>
+            {status.fileName}
+          </span>
+          <span className="update-artifact-size">{formatBytes(status.size)}</span>
+        </div>
       ) : null}
 
       {flow.percent !== null ? (
@@ -124,6 +161,22 @@ export function UpdatePanel({
                 )}`
               : ""}
           </small>
+        </div>
+      ) : null}
+
+      {status?.sha256 ? (
+        <div className="update-hash" title={status.sha256}>
+          <ShieldCheck size={13} />
+          <span>SHA256 {verified ? status.sha256 : `${status.sha256.slice(0, 16)}…`}</span>
+        </div>
+      ) : null}
+
+      {verified ? (
+        <div className="update-message is-success" role="status">
+          {t(
+            "Installer verified against the release manifest.",
+            "安装包已按发布清单完成校验。",
+          )}
         </div>
       ) : null}
 

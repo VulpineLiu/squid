@@ -59,8 +59,14 @@ export function OptimizationPage({
   // Hub badge: how many tweaks have been flipped so far (null when none).
   useEffect(() => {
     if (!embedded || !onBadge) return;
-    onBadge(changed > 0 ? `已更改 ${changed} 项` : null);
-  }, [changed, embedded, onBadge]);
+    onBadge(
+      changed > 0
+        ? changed === 1
+          ? t("1 changed item", "已更改 1 项")
+          : t(`${changed} changed items`, `已更改 ${changed} 项`)
+        : null,
+    );
+  }, [changed, embedded, onBadge, t]);
 
   const restoreAll = async () => {
     setBusy("__all__");
@@ -84,7 +90,7 @@ export function OptimizationPage({
     <div className={`page optimize-page ${embedded ? "is-embedded" : ""}`}>
       {embedded ? null : (
         <PageHeader
-          title={t("System optimisation", "系统优化")}
+          title={t("System optimization", "系统优化")}
           actions={
             <Button variant="secondary" icon={<RotateCcw size={14} />} disabled={busy !== null || changed === 0} onClick={() => void restoreAll()}>
               {t("Restore all defaults", "恢复全部默认")}
@@ -96,7 +102,7 @@ export function OptimizationPage({
 
       <Section
         icon={<SlidersHorizontal size={16} />}
-        title={t("Everyday privacy & clarity", "常用隐私与界面")}
+        title={t("Optimization items", "优化项目")}
         hint={
           changed > 0
             ? t(`${changed} changed · revertable`, `已更改 ${changed} 项 · 可随时恢复`)
@@ -127,14 +133,14 @@ export function OptimizationPage({
               tags={
                 state.restartHint && state.enabled ? (
                   <Badge tone="warning">
-                    {t("needs Explorer/Windows restart", "需重启 Explorer/系统生效")}
+                    {t("Restart Explorer or Windows", "需重启 Explorer 或系统")}
                   </Badge>
                 ) : undefined
               }
               trailing={
                 <>
                   <Badge tone={state.risk === "safe" ? "success" : "warning"}>
-                    {state.risk === "safe" ? t("Safe", "安全") : t("Read the note", "看说明")}
+                    {state.risk === "safe" ? t("Safe", "安全") : t("Caution", "需注意")}
                   </Badge>
                   <Toggle
                     checked={state.enabled}

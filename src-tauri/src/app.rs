@@ -19,6 +19,7 @@ use squid_engine::{clean, purge, uninstall, Engine};
 use squid_platform::PlatformId;
 use squid_stats::{ProcessSample, Sampler, SystemSnapshot};
 use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -28,7 +29,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Default)]
 pub struct AppState {
-    jobs: Mutex<HashMap<String, CancelToken>>,
+    jobs: Arc<Mutex<HashMap<String, CancelToken>>>,
     scans: Mutex<HashMap<String, ScanReport>>,
     /// Confirmed duplicate groups from the last `duplicates_scan`, keyed by
     /// scan id — deletes may only name (group, copy) indices from it.
@@ -45,6 +46,33 @@ pub struct AppState {
     /// Stamp is wall-clock so the age survives nicely for UI copy.
     storage_cache: Mutex<HashMap<String, (u64, std::time::SystemTime, analyze::Node)>>,
     clean_epoch: std::sync::atomic::AtomicU64,
+}
+
+/// Keeps a command's job entry alive until the command leaves scope. Explicit
+/// `finish` calls remain useful for releasing a job before a long reply is
+/// serialized, but every `?` and panic path now removes the entry as well.
+pub(crate) struct JobLease {
+    token: CancelToken,
+    jobs: Arc<Mutex<HashMap<String, CancelToken>>>,
+    job_id: String,
+}
+
+impl Deref for JobLease {
+    type Target = CancelToken;
+
+    fn deref(&self) -> &Self::Target {
+        &self.token
+    }
+}
+
+impl Drop for JobLease {
+    fn drop(&mut self) {
+        let mut jobs = match self.jobs.lock() {
+            Ok(jobs) => jobs,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        jobs.remove(&self.job_id);
+    }
 }
 
 impl AppState {
@@ -65,20 +93,36 @@ impl AppState {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
-    pub(crate) fn begin(&self, job_id: &str) -> Result<CancelToken, String> {
+    pub(crate) fn begin(&self, job_id: &str) -> Result<JobLease, String> {
         if job_id.trim().is_empty() {
             return Err("A job identifier is required.".into());
         }
         let token = CancelToken::new();
         let mut jobs = Self::lock(&self.jobs)?;
         jobs.insert(job_id.to_string(), token.clone());
-        Ok(token)
+        Ok(JobLease {
+            token,
+            jobs: Arc::clone(&self.jobs),
+            job_id: job_id.to_string(),
+        })
     }
 
     pub(crate) fn finish(&self, job_id: &str) {
-        if let Ok(mut jobs) = self.jobs.lock() {
-            jobs.remove(job_id);
-        }
+        let mut jobs = match self.jobs.lock() {
+            Ok(jobs) => jobs,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        jobs.remove(job_id);
+    }
+
+    /// Whether a user-started scan/delete is still using this process. Idle
+    /// working-set trims skip these periods so they do not evict live pages.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn is_busy(&self) -> bool {
+        self.jobs
+            .lock()
+            .map(|jobs| !jobs.is_empty())
+            .unwrap_or(true)
     }
 }
 
@@ -450,6 +494,28 @@ pub fn bootstrap() -> BootstrapView {
         update_feed_url: crate::update::manifest_url(),
         update_check_enabled: prefs.update_check_enabled,
         settings: SettingsView::from_settings(&settings, errors),
+    }
+}
+
+/// Routes requested before the rebuilt main WebView registered its listeners.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingRoutes {
+    pub page: Option<&'static str>,
+    pub open_updates: bool,
+}
+
+/// Called once the main WebView's navigation listeners are live. From this point
+/// tray events can be emitted directly instead of being parked.
+#[tauri::command]
+pub fn main_ready() -> PendingRoutes {
+    crate::MAIN_READY.store(true, Ordering::SeqCst);
+    PendingRoutes {
+        page: crate::PENDING_NAV
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take()),
+        open_updates: crate::PENDING_OPEN_UPDATES.swap(false, Ordering::SeqCst),
     }
 }
 
@@ -945,7 +1011,7 @@ pub async fn privacy_scan(app: AppHandle, job_id: String) -> Result<ScanView, St
     let started = Instant::now();
     let task = tauri::async_runtime::spawn_blocking(move || {
         let engine = Engine::new();
-        let items = squid_engine::privacy::collect(&engine, &token);
+        let items = squid_engine::privacy::collect(&engine, &token)?;
         Ok::<ScanReport, squid_core::SquidError>(ScanReport {
             items,
             scanned_at_ms: 0,
@@ -1076,19 +1142,19 @@ pub async fn apps_scan(app: AppHandle, job_id: String) -> Result<AppsView, Strin
         // Icon extraction touches every binary: run it in this blocking task,
         // once per install path.
         let mut icons: std::collections::HashMap<String, Option<String>> = Default::default();
-        let entries = apps
-            .iter()
-            .map(|entry| {
-                let icon = icons
-                    .entry(entry.key())
-                    .or_insert_with(|| app_icon_data_url(entry))
-                    .clone();
-                AppEntry {
-                    app: entry.clone(),
-                    icon,
-                }
-            })
-            .collect::<Vec<_>>();
+        let mut entries = Vec::with_capacity(apps.len());
+        for entry in &apps {
+            token.check().map_err(|error| error.to_string())?;
+            let icon = icons
+                .entry(entry.key())
+                .or_insert_with(|| app_icon_data_url(entry))
+                .clone();
+            entries.push(AppEntry {
+                app: entry.clone(),
+                icon,
+            });
+        }
+        token.check().map_err(|error| error.to_string())?;
         Ok::<_, String>((apps, entries, total))
     })
     .await
@@ -1705,5 +1771,14 @@ mod tests {
     #[test]
     fn whitelist_paths_are_taken_literally() {
         assert_eq!(escape_glob("~/Caches/[demo]*"), "~/Caches/\\[demo\\]\\*");
+    }
+
+    #[test]
+    fn a_dropped_job_lease_releases_its_busy_entry() {
+        let state = AppState::default();
+        let lease = state.begin("early-return").unwrap();
+        assert!(state.jobs.lock().unwrap().contains_key("early-return"));
+        drop(lease);
+        assert!(!state.jobs.lock().unwrap().contains_key("early-return"));
     }
 }

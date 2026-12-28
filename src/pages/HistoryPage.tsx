@@ -94,8 +94,7 @@ export function HistoryPage() {
   return (
     <div className="page history-page">
       <PageHeader
-        eyebrow={t("History", "历史记录")}
-        title={t("Every change, on the record", "每一次改动，都有记录")}
+        title={t("History", "历史记录")}
         actions={
           <Button
             variant="secondary"
@@ -111,10 +110,10 @@ export function HistoryPage() {
 
       {sessions.length > 0 ? (
         <div className="stat-row">
-          <Stat label={t("Space kept clean", "当前已释放")} value={formatBytes(totalKept)} />
-          <Stat label={t("Cleanup sessions", "清理记录")} value={formatCount(sessions.length)} />
+          <Stat label={t("Net space freed", "当前已释放")} value={formatBytes(totalKept)} />
+          <Stat label={t("Cleanup records", "清理记录")} value={formatCount(sessions.length)} />
           <Stat
-            label={t("Restorable sessions", "可还原记录")}
+            label={t("Restorable records", "可还原记录")}
             value={formatCount(
               sessions.filter(
                 (session) => session.mode === "trash" && !session.restored,
@@ -133,10 +132,6 @@ export function HistoryPage() {
         <EmptyState
           icon={<History size={28} />}
           title={t("No cleanups yet", "还没有清理记录")}
-          description={t(
-            "Each confirmed cleanup will appear here with its size, result and restore option.",
-            "每次确认的清理都会记录在这里，并提供大小、结果与还原选项。",
-          )}
         />
       ) : (
         <div className="history-list">
@@ -184,7 +179,8 @@ export function HistoryPage() {
                         </small>
                       </span>
                       <span className="history-time">
-                        {(session.duration_ms / 1000).toFixed(1)}s
+                        {(session.duration_ms / 1000).toFixed(1)}
+                        {lang === "zh" ? " 秒" : "s"}
                       </span>
                       <ChevronDown
                         size={17}
@@ -200,8 +196,8 @@ export function HistoryPage() {
                     <div className="history-detail-head">
                       <span>
                         {t(
-                          `${session.entries.length} ledger entries`,
-                          `${session.entries.length} 条记录`,
+                          `${session.entries.length} items`,
+                          `${session.entries.length} 项`,
                         )}
                       </span>
                       {canRestore ? (
@@ -228,7 +224,7 @@ export function HistoryPage() {
                             <>
                               <span>{formatBytes(entry.allocated || entry.logical)}</span>
                               <IconButton
-                                label={t("Show in Finder", "在访达中显示")}
+                                label={t("Show in folder", "在文件夹中显示")}
                                 onClick={() =>
                                   void api.revealPath(entry.path).catch(() => undefined)
                                 }

@@ -466,16 +466,15 @@ pub async fn security_scan(
         }
     };
     let token = app.state::<AppState>().begin(&job_id)?;
-    mark_scanning(&app, true);
+    let _scanning = ScanningGuard::start(&app);
     let progress = Progress::new();
     let reporter =
         ProgressReporter::start(app.clone(), job_id.clone(), "security", progress.clone());
-    let task = tauri::async_runtime::spawn_blocking(move || run_scan(target, &progress, &token))
-        .await
-        .map_err(|error| format!("The security scan stopped unexpectedly: {error}"))?;
+    let task =
+        tauri::async_runtime::spawn_blocking(move || run_scan(target, &progress, &token)).await;
     reporter.finish();
     app.state::<AppState>().finish(&job_id);
-    mark_scanning(&app, false);
+    let task = task.map_err(|error| format!("The security scan stopped unexpectedly: {error}"))?;
     let view = task?;
     after_scan(app.clone(), view.clone());
     Ok(view)
@@ -512,6 +511,23 @@ fn mark_scanning(app: &AppHandle, scanning: bool) {
     }
 }
 
+/// Keeps the tray's scanning state true for exactly the lifetime of a scan,
+/// including early returns, JoinError and panics on the worker thread.
+struct ScanningGuard(AppHandle);
+
+impl ScanningGuard {
+    fn start(app: &AppHandle) -> Self {
+        mark_scanning(app, true);
+        Self(app.clone())
+    }
+}
+
+impl Drop for ScanningGuard {
+    fn drop(&mut self) {
+        mark_scanning(&self.0, false);
+    }
+}
+
 pub(crate) fn scanning(app: &AppHandle) -> bool {
     app.try_state::<SecurityState>()
         .map(|state| state.scanning())
@@ -529,16 +545,16 @@ pub(crate) fn scan_in_background(app: AppHandle, target: ScanTarget) {
     let Ok(token) = app.state::<AppState>().begin(&job_id) else {
         return;
     };
-    mark_scanning(&app, true);
+    let scanning = ScanningGuard::start(&app);
     let handle = app.clone();
     std::thread::spawn(move || {
+        let _scanning = scanning;
         let progress = Progress::new();
         let reporter =
             ProgressReporter::start(handle.clone(), job_id.clone(), "security", progress.clone());
         let result = run_scan(target, &progress, &token);
         reporter.finish();
         handle.state::<AppState>().finish(&job_id);
-        mark_scanning(&handle, false);
         match result {
             Ok(view) => after_scan(handle, view),
             Err(error) => {
@@ -553,10 +569,10 @@ pub(crate) fn scan_in_background(app: AppHandle, target: ScanTarget) {
 /// settings and rule pack, run, store what it found, and only then apply the
 /// automatic quarantine.
 ///
-/// Ordering matters twice over. The scan is recorded before anything is moved, so
-/// an interrupted run still leaves finding ids a later command can act on. And
-/// auto-quarantine happens against the report's own `Finding` values — the ones
-/// with real evidence and paths — not against the flattened view the UI is sent.
+/// Ordering matters twice over. A completed scan is recorded before anything is
+/// moved, so the UI acts on finding ids from the stored report. And auto-quarantine
+/// happens against that report's own `Finding` values — the ones with real
+/// evidence and paths — never after a cancelled run.
 fn run_scan(
     target: ScanTarget,
     progress: &Progress,
@@ -570,7 +586,11 @@ fn run_scan(
     let mut store = squid_guard::store::Store::new();
     store.set_scan(StoredScan::record(&report));
     store.note(
-        "scan",
+        if report.cancelled {
+            "scan-cancelled"
+        } else {
+            "scan"
+        },
         format!(
             "{} · {} files · {} findings",
             report.mode.as_str(),
@@ -579,7 +599,7 @@ fn run_scan(
         ),
         None,
     );
-    if settings.security.auto_quarantine {
+    if settings.security.auto_quarantine && !report.cancelled {
         let mut held = Quarantine::new();
         for finding in &report.findings {
             if !finding.confidence.auto_quarantinable() || finding.quarantined {
@@ -620,7 +640,7 @@ fn after_scan(app: AppHandle, view: ScanView) {
     // reads the same store the Security page was built from.
     crate::sync_tray(&app, squid_core::Locale::detect(&settings));
     let _ = app.emit("squid://security", &view);
-    if settings.security.notify_on_findings && view.confirmed > 0 {
+    if settings.security.notify_on_findings && view.confirmed > 0 && !view.cancelled {
         crate::notifications::notify(
             &app,
             &format!(
@@ -1113,7 +1133,7 @@ pub async fn security_rollback_rules() -> Result<IntelStatus, String> {
 pub(crate) fn update_pack() -> Result<IntelStatus, String> {
     let manifest_url = crate::update::intel_manifest_url()
         .ok_or_else(|| "No rule-pack feed is configured for this build.".to_string())?;
-    let text = crate::update::fetch_text(&manifest_url).map_err(|error| {
+    let text = crate::update::fetch_intel_text(&manifest_url).map_err(|error| {
         if error.contains("404") {
             "No rule pack has been published for this release yet. Squid looks for \
              squid-intel.json next to squid-update.json on the releases branch."

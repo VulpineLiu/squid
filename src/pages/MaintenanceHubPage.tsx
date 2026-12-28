@@ -15,7 +15,7 @@ export type MaintTab = "repair" | "privacy" | "optimize";
 const TABS: { id: MaintTab; icon: typeof Wrench; en: string; zh: string }[] = [
   { id: "repair", icon: Wrench, en: "One-click repairs", zh: "一键修复" },
   { id: "privacy", icon: EyeOff, en: "Privacy cleaning", zh: "隐私清理" },
-  { id: "optimize", icon: SlidersHorizontal, en: "System optimisation", zh: "系统优化" },
+  { id: "optimize", icon: SlidersHorizontal, en: "System optimization", zh: "系统优化" },
 ];
 
 export function MaintenanceHubPage({
@@ -32,7 +32,7 @@ export function MaintenanceHubPage({
   const report = (id: MaintTab) => (value: string | null) =>
     setBadges((current) => (current[id] === value ? current : { ...current, [id]: value }));
 
-  // Repairs, privacy traces and optimisation switches are all Windows
+  // Repairs, privacy traces and optimization switches are all Windows
   // registry / command surfaces. Say so instead of offering buttons that
   // can only answer "not available on this platform".
   if (platform !== "windows") {
@@ -42,10 +42,6 @@ export function MaintenanceHubPage({
         <EmptyState
           icon={<Wrench size={30} />}
           title={t("Windows only", "目前仅支持 Windows")}
-          description={t(
-            "Repairs, privacy traces and optimisation switches rely on Windows services and the registry. macOS keeps the security scan, startup items and cleanup tools.",
-            "一键修复、隐私清理与系统优化依赖 Windows 服务与注册表。macOS 版保留安全扫描、启动项与清理工具。",
-          )}
         />
       </div>
     );

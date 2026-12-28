@@ -50,7 +50,7 @@ export interface ScanWorkspace {
     force?: boolean;
     minAgeDays?: number | null;
     roots?: string[];
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   cancel: () => Promise<void>;
   toggleItem: (index: number) => void;
   toggleCategory: (category: Category) => void;
@@ -87,6 +87,7 @@ export function useScanWorkspace(
   const [summary, setSummary] = useState<DeleteResult | null>(null);
   const [currentJob, setCurrentJob] = useState<string | null>(null);
   const activeJob = useRef<string | null>(null);
+  const cancelRequested = useRef(false);
 
   const runScan = useCallback(
     async (options?: {
@@ -94,9 +95,10 @@ export function useScanWorkspace(
       minAgeDays?: number | null;
       roots?: string[];
     }) => {
-      if (scanning || deleting) return;
+      if (scanning || deleting) return false;
       const id = jobId();
       activeJob.current = id;
+      cancelRequested.current = false;
       setCurrentJob(id);
       setScanning(true);
       setError(null);
@@ -134,11 +136,13 @@ export function useScanWorkspace(
                 options?.minAgeDays ?? null,
                 options?.force ?? false,
               );
-        if (activeJob.current !== id) return;
+        if (cancelRequested.current || activeJob.current !== id) return false;
         setResult(next);
         setSelected(seedSelection(next.items, policyRef.current));
+        return true;
       } catch (reason) {
         if (!isCancelled(reason)) setError(messageFrom(reason));
+        return false;
       } finally {
         stop();
         if (activeJob.current === id) {
@@ -153,7 +157,9 @@ export function useScanWorkspace(
   );
 
   const cancel = useCallback(async () => {
-    if (activeJob.current) await api.cancelJob(activeJob.current).catch(() => false);
+    if (!activeJob.current) return;
+    cancelRequested.current = true;
+    await api.cancelJob(activeJob.current).catch(() => false);
   }, []);
 
   const toggleItem = useCallback((index: number) => {

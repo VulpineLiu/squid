@@ -53,6 +53,7 @@ import {
   ConfirmDialog,
   InlineError,
   Notice,
+  PageHeader,
   ProgressCard,
   Row,
   Section,
@@ -113,8 +114,8 @@ const RULE_NAMES: Record<string, [string, string]> = {
   "orphan-leftovers": ["Leftovers of uninstalled apps", "已卸载应用残留"],
   "update-installers-known": ["Known app update packages", "已知应用的升级包"],
   "update-installers-scan": ["Other update packages", "其他升级安装包"],
-  "purge-artifacts": ["Build artefacts", "项目构建产物"],
-  "user-assets": ["Your own files (locked)", "您的个人文件（受保护）"],
+  "purge-artifacts": ["Build artifacts", "项目构建产物"],
+  "user-assets": ["Your own files (locked)", "你的个人文件（受保护）"],
   "ai-cache": ["AI app caches & update payloads", "AI 应用缓存与更新包"],
 };
 
@@ -224,7 +225,13 @@ function evidenceLines(
     } else if (token === "git:untracked") {
       lines.push({ ok: true, text: t("Not tracked by git", "未被 Git 跟踪") });
     } else if (token === "git:tracked") {
-      lines.push({ ok: false, text: t("Tracked by git — deleted only with --all", "被 Git 跟踪，需强制模式才删") });
+      lines.push({
+        ok: false,
+        text: t(
+          "Tracked by Git — cleanup is blocked by default",
+          "受 Git 跟踪，默认不参与清理",
+        ),
+      });
     } else if (token === "git:none") {
       lines.push({ ok: true, text: t("No git repository around it", "附近没有 Git 仓库") });
     } else if (token.startsWith("age:")) {
@@ -283,7 +290,9 @@ function ClusterRow({
           ) : undefined
         }
         subtitle={t(
-          `${formatCount(cluster.entries.length)} location(s)`,
+          cluster.entries.length === 1
+            ? "1 location"
+            : `${formatCount(cluster.entries.length)} locations`,
           `${formatCount(cluster.entries.length)} 个位置`,
         )}
         trailing={
@@ -378,7 +387,7 @@ function AccItem({ entry }: { entry: Entry }) {
             >
               {showEvidence
                 ? t("Hide evidence", "收起依据")
-                : t("Why safe · evidence", "可删依据")}
+                : t("Why removable", "可删依据")}
             </button>
           ) : undefined
         }
@@ -392,7 +401,6 @@ function AccItem({ entry }: { entry: Entry }) {
       />
       {showEvidence ? (
         <div className="space-evidence">
-          <strong>{t("Why Squid judges this folder", "Squid 对该目录的判定依据")}</strong>
           <ul>
             {evidenceLines(evidence, t).map((line) => (
               <li key={line.text} className={line.ok ? "is-ok" : "is-warn"}>
@@ -457,7 +465,7 @@ export function SpacePage({
     setInlineConfirm(false);
     setPreflight(null);
     try {
-      await cleanup.runScan();
+      if (!(await cleanup.runScan())) return;
       await purge.runScan({
         // Empty = the engine's auto-discovery (drive-root containers + home).
         roots: [],
@@ -917,7 +925,9 @@ export function SpacePage({
           <div className="result-skipped">
             <div className="result-skipped-head">
               {t(
-                `${result.skipped.length} item(s) were skipped`,
+                result.skipped.length === 1
+                  ? "1 item was skipped"
+                  : `${result.skipped.length} items were skipped`,
                 `有 ${result.skipped.length} 项本次未处理`,
               )}
             </div>
@@ -955,7 +965,7 @@ export function SpacePage({
                     <small>{t(group.hint[0], group.hint[1])}</small>
                     {group.action === "rescan" ? (
                       <Button variant="ghost" size="sm" onClick={() => void runScan()}>
-                        {t("Scan again", "再扫一次")}
+                        {t("Rescan", "重新扫描")}
                       </Button>
                     ) : null}
                   </div>
@@ -970,22 +980,7 @@ export function SpacePage({
 
   return (
     <div className={`page ${embedded ? "is-embedded" : ""}`}>
-      {!embedded ? (
-      <div className="space-head">
-        <div>
-          <div className="eyebrow">{t("Space cleaning", "空间清理")}</div>
-          <h1 className="page-title">
-            {t("One scan. Every bit of space.", "一次扫描，清掉能清的空间。")}
-          </h1>
-          <p className="page-desc">
-            {t(
-              "Caches, logs, update installers and rebuildable project artefacts — always reviewed before deletion.",
-              "缓存、日志、升级安装包与可重建的项目构建目录，删除前始终由您确认。",
-            )}
-          </p>
-        </div>
-      </div>
-      ) : null}
+      {!embedded ? <PageHeader title={t("Space cleaning", "空间清理")} /> : null}
 
       {/* Shared hub toolbar: config items wrap on the left, one big primary
           action pinned right — the three space tabs dress it identically. */}
@@ -996,8 +991,8 @@ export function SpacePage({
           </span>
           <span className="space-config-static">
             {t(
-              "Auto-discovered: Desktop, Documents, project folders on every drive",
-              "自动发现：桌面、文档、各磁盘根目录下的项目目录（无需设置）",
+              "Desktop, Documents and project folders on all drives",
+              "桌面、文档与各磁盘中的项目目录",
             )}
           </span>
           <span className="space-config-spacer" />
@@ -1102,8 +1097,8 @@ export function SpacePage({
           <ScanSearch size={22} />
           <span>
             {t(
-              "Not scanned yet. Start scan checks known cache spots and auto-discovers project folders across the machine.",
-              "尚未扫描。点击右侧「开始扫描」，Squid 会检查已知缓存位置，并自动发现本机各处的项目构建目录。",
+              "Not scanned yet. Start scan checks known cache locations and project build folders.",
+              "尚未扫描。点击「开始扫描」检查缓存位置和项目构建目录。",
             )}
           </span>
         </div>
@@ -1227,7 +1222,6 @@ export function SpacePage({
             );
             if (cats.length === 0) return null;
             const inSectionEntry = (entry: Entry) => inSection(entry.item.category);
-            const sectionCount = visibleEntries.filter(inSectionEntry).length;
             const sectionTotal = visibleEntries
               .filter(inSectionEntry)
               .reduce((sum, entry) => sum + entry.item.onDisk, 0);
@@ -1236,22 +1230,11 @@ export function SpacePage({
                 <div className="space-sec">
                   <h2>
                     {section === "daily"
-                      ? t("Pre-selected for you", "已为你默认勾选")
-                      : t("Needs your tick", "需要你手动勾选")}
+                      ? t("Recommended", "推荐清理")
+                      : t("Review before cleaning", "按需选择")}
                   </h2>
-                  <span className="tip">
-                    {section === "daily"
-                      ? t(
-                          `${formatCount(sectionCount)} items, safe to clean`,
-                          `共 ${formatCount(sectionCount)} 项，可以放心清理`,
-                        )
-                      : t(
-                          `${formatCount(sectionCount)} items, review before cleaning`,
-                          `共 ${formatCount(sectionCount)} 项，请确认后清理`,
-                        )}
-                  </span>
                   <span className={`r ${section === "optional" ? "is-opt" : ""}`}>
-                    {section === "daily" ? t("selected", "已选") : t("optional", "可选")}{" "}
+                    {section === "daily" ? t("available", "可清理") : t("optional", "可选")}{" "}
                     <b>{formatBytes(sectionTotal)}</b>
                   </span>
                 </div>
@@ -1295,8 +1278,8 @@ export function SpacePage({
                                     `${formatCount(shown.length)} 项`,
                                   )
                                 : t(
-                                    `${formatCount(clusters.length)} clean-up spots`,
-                                    `${formatCount(clusters.length)} 个清理点`,
+                                    `${formatCount(clusters.length)} locations`,
+                                    `${formatCount(clusters.length)} 个位置`,
                                   )}
                             </span>
                             <span className={`space-cat-size ${optional ? "is-opt" : ""}`}>
@@ -1380,7 +1363,7 @@ export function SpacePage({
 
       <ConfirmDialog
         open={confirming}
-        title={t("Ready to make room?", "准备释放空间？")}
+        title={t("Confirm cleanup", "确认清理")}
         message={
           <span>
             {t(
@@ -1496,14 +1479,7 @@ export function SpacePage({
                   </li>
                 ))}
               </ul>
-            ) : (
-              <p>
-                {t(
-                  "Locks, whitelist, running apps and vanished paths were all re-verified at the click of this button.",
-                  "锁、白名单、运行中的应用与已消失的路径，都在点击瞬间重新核验过。",
-                )}
-              </p>
-            )}
+            ) : null}
           </details>
         ) : null}
       </ConfirmDialog>

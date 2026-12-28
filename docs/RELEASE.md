@@ -173,6 +173,52 @@ squid-update.json
 squid-update.sig
 Squid-<version>-macOS-universal.dmg
 Squid-Setup-<version>-win-x64.exe
+squid-intel.json
+squid-intel.sig
+squid-rules.json
+```
+
+## Rule packs
+
+Rule packs live beside the installers on the same `releases` branch. Squid
+derives `squid-intel.json`, `squid-intel.sig` and the pack named by the manifest
+from the same directory as `squid-update.json`; there is no second feed URL.
+
+The checked-in delivery probe is the test/current pack:
+
+- `packaging/intel/delivery-probe.yar` — YARA source;
+- `packaging/intel/delivery-probe.json` — revision, date, pack filename and rule
+  metadata.
+
+Rule names in a pack must not duplicate the built-in names, because a downloaded
+pack is compiled together with the built-in rules. Increase `revision`
+monotonically whenever the source changes.
+
+Generate and publish the pack:
+
+```bash
+scripts/publish-rules.sh --dry-run
+scripts/publish-rules.sh --no-push
+scripts/publish-rules.sh --key ~/.config/squid-release/intel.ed25519
+```
+
+The script writes `artifacts/squid-intel.json`, the manifest's pack file and
+(when `--key` or `SQUID_INTEL_KEY` is set) `artifacts/squid-intel.sig`. It then
+rebuilds a fresh root tree from `origin/releases`, replacing only the rule
+assets and preserving the installers already on that branch. Keeping the
+generated rule assets in `artifacts/` also means a later
+`scripts/publish-release.sh` run carries them into the next release tree.
+
+Rule signing uses a key separate from the installer release key. If the app is
+built with `SQUID_INTEL_PUBKEY`, it requires and verifies `squid-intel.sig`; a
+build without that key accepts the manifest as `unverified` and labels it
+“hash checked, signature not verified” in the UI. Never push `releases` to the
+GitHub source mirror.
+
+Verify the generated artifacts with the Rust reader:
+
+```bash
+cargo test -p squid-guard generated_rule_pack_round_trips_through_read_record -- --ignored
 ```
 
 ## Feed URL

@@ -262,15 +262,20 @@ pub struct HardwareInfo {
     pub gpu_vram_bytes: u64,
 }
 
-/// Component facts for the current machine. Windows reads SMBIOS, the
-/// storage stack and the class registry; other platforms report what they
-/// already know elsewhere (CPU brand via snapshots) and leave the rest empty.
+/// Component facts for the current machine. Windows reads SMBIOS, the storage
+/// stack and the class registry; macOS reads the same static facts from
+/// `system_profiler`. Other platforms report what they already know elsewhere
+/// (CPU brand via snapshots) and leave the rest empty.
 pub fn hardware_info() -> HardwareInfo {
     #[cfg(windows)]
     {
         windows::hardware_info()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::hardware_info()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         HardwareInfo::default()
     }

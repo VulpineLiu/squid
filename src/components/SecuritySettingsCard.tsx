@@ -120,16 +120,16 @@ export function SecuritySettingsCard({
   };
 
   return (
-    <Section icon={<ShieldCheck size={16} />} title={t("Security", "安全")}>
+    <Section
+      icon={<ShieldCheck size={16} />}
+      title={t("Protection & quarantine", "防护与隔离")}
+    >
       <div className="row-list">
         <Row
           title={t("Scan schedule", "扫描计划")}
           subtitle={
             settings.scanSchedule === "manual"
-              ? t(
-                  "Nothing is scanned unless you start it.",
-                  "不主动扫描，只在你点开始时才扫描。",
-                )
+              ? undefined
               : t(
                   "No background service, so a scheduled scan runs only while Squid is in the tray.",
                   "Squid 无后台服务，定时扫描只在驻留托盘时才会运行。",
@@ -149,8 +149,8 @@ export function SecuritySettingsCard({
         <Row
           title={t("Notify on confirmed findings", "发现高危时通知")}
           subtitle={t(
-            "The banner and the tray report the same thing without it.",
-            "关闭后，应用内提示与托盘仍会显示相同状态。",
+            "The app and tray still show the current status when this is off.",
+            "关闭后，应用与托盘仍会显示当前状态。",
           )}
           trailing={
             <Toggle
@@ -249,8 +249,8 @@ export function SecuritySettingsCard({
         <Subhead
           title={t("Scan exclusions", "安全扫描排除项")}
           hint={t(
-            "Separate from the cleanup whitelist. Nothing inside is reported.",
-            "与清理白名单彼此独立。被排除目录内的威胁不会上报。",
+            "Separate from Protected locations. Findings inside are not reported.",
+            "与「受保护的位置」彼此独立，排除目录内的发现不会上报。",
           )}
         />
         <div className="whitelist-add">
@@ -362,8 +362,8 @@ export function SecuritySettingsCard({
           <Subhead
             title={t("Ignored findings", "已忽略的发现")}
             hint={t(
-              `${settings.ignoredFindings.length} dismissed. Future scans hide them until you restore them here.`,
-              `已忽略 ${settings.ignoredFindings.length} 项。在恢复之前，后续扫描不会再次报告。`,
+              `${settings.ignoredFindings.length} ignored · hidden until reported again`,
+              `已忽略 ${settings.ignoredFindings.length} 项 · 重新报告前不再显示`,
             )}
           />
           <div className="row-list">
@@ -407,7 +407,7 @@ export function SecuritySettingsCard({
 
       <ConfirmDialog
         open={confirmAuto}
-        title={t("Let Squid move files on its own?", "允许 Squid 自动移动文件吗？")}
+        title={t("Enable auto-quarantine?", "开启自动隔离？")}
         tone="danger"
         busy={busy}
         icon={<ShieldCheck size={22} />}

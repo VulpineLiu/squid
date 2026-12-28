@@ -14,6 +14,7 @@
 //! — the moment the model was pulled or re-patched. That is displayed, never
 //! used to auto-delete.
 
+use squid_core::progress::CancelToken;
 use squid_core::{Bytes, Category, CleanupItem, ItemKind};
 use std::path::{Path, PathBuf};
 
@@ -27,7 +28,7 @@ fn mtime_ms(path: &Path) -> Option<u64> {
         .map(|d| d.as_millis() as u64)
 }
 
-fn dir_size(path: &Path) -> (u64, Option<u64>) {
+fn dir_size(path: &Path, cancel: &CancelToken) -> (u64, Option<u64>) {
     let mut total = 0u64;
     let mut newest: Option<u64> = None;
     for entry in walkdir::WalkDir::new(path)
@@ -37,6 +38,9 @@ fn dir_size(path: &Path) -> (u64, Option<u64>) {
         .filter_entry(|e| !e.file_type().is_symlink())
         .flatten()
     {
+        if cancel.is_cancelled() {
+            return (total, newest);
+        }
         if !entry.file_type().is_file() {
             continue;
         }
@@ -118,7 +122,7 @@ fn note_digest(value: &serde_json::Value, out: &mut Vec<(String, u64)>) {
     }
 }
 
-fn ollama_models(home: &Path) -> Vec<CleanupItem> {
+fn ollama_models(home: &Path, cancel: &CancelToken) -> Vec<CleanupItem> {
     let models_root = home.join(".ollama").join("models");
     let manifests = models_root.join("manifests");
     if !manifests.is_dir() {
@@ -130,10 +134,16 @@ fn ollama_models(home: &Path) -> Vec<CleanupItem> {
     let mut refs: std::collections::HashMap<String, usize> = Default::default();
     let mut stack = vec![manifests];
     while let Some(dir) = stack.pop() {
+        if cancel.is_cancelled() {
+            return Vec::new();
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
+            if cancel.is_cancelled() {
+                return Vec::new();
+            }
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
@@ -178,6 +188,9 @@ fn ollama_models(home: &Path) -> Vec<CleanupItem> {
     // Pass 2: one cluster of items per model, exclusive bytes only.
     let mut rows = Vec::new();
     for (manifest, name, digests) in files {
+        if cancel.is_cancelled() {
+            return rows;
+        }
         let slug: String = name
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -244,13 +257,16 @@ fn ollama_models(home: &Path) -> Vec<CleanupItem> {
 }
 
 /// HuggingFace hub cache: one row per repo directory (models--org--name).
-fn huggingface_cache(home: &Path) -> Vec<CleanupItem> {
+fn huggingface_cache(home: &Path, cancel: &CancelToken) -> Vec<CleanupItem> {
     let hub = home.join(".cache").join("huggingface").join("hub");
     let Ok(entries) = std::fs::read_dir(&hub) else {
         return Vec::new();
     };
     let mut rows = Vec::new();
     for entry in entries.flatten() {
+        if cancel.is_cancelled() {
+            break;
+        }
         let path = entry.path();
         if !path.is_dir() {
             continue;
@@ -260,7 +276,10 @@ fn huggingface_cache(home: &Path) -> Vec<CleanupItem> {
             .strip_prefix("models--")
             .unwrap_or(&name)
             .replace("--", "/");
-        let (size, newest) = dir_size(&path);
+        let (size, newest) = dir_size(&path, cancel);
+        if cancel.is_cancelled() {
+            break;
+        }
         if size == 0 {
             continue;
         }
@@ -282,13 +301,19 @@ fn huggingface_cache(home: &Path) -> Vec<CleanupItem> {
 
 /// The genuinely disposable side: Electron caches, logs, update payloads the
 /// desktop AI apps keep. These follow normal cache semantics (pre-selected).
-fn tool_caches() -> Vec<CleanupItem> {
+fn tool_caches(cancel: &CancelToken) -> Vec<CleanupItem> {
     let mut rows = Vec::new();
     let mut add = |label: &str, path: PathBuf, note: &str| {
+        if cancel.is_cancelled() {
+            return;
+        }
         if !path.is_dir() {
             return;
         }
-        let (size, _) = dir_size(&path);
+        let (size, _) = dir_size(&path, cancel);
+        if cancel.is_cancelled() {
+            return;
+        }
         if size == 0 {
             return;
         }
@@ -345,12 +370,15 @@ pub fn collect(_engine: &crate::Engine, cancel: &squid_core::CancelToken) -> Vec
         return rows;
     }
     let home = squid_core::paths::home_dir();
-    rows.extend(ollama_models(&home));
+    rows.extend(ollama_models(&home, cancel));
     if cancel.is_cancelled() {
         return rows;
     }
-    rows.extend(huggingface_cache(&home));
-    rows.extend(tool_caches());
+    rows.extend(huggingface_cache(&home, cancel));
+    if cancel.is_cancelled() {
+        return rows;
+    }
+    rows.extend(tool_caches(cancel));
     rows
 }
 
@@ -381,7 +409,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(blobs.join("sha256-aaa"), vec![1u8; 2048]).unwrap();
-        let rows = ollama_models(&root);
+        let rows = ollama_models(&root, &CancelToken::new());
         // Cluster: manifest File + exclusive blob File, one rule id each row.
         assert_eq!(rows.len(), 2, "{rows:?}");
         assert!(rows.iter().all(|r| r.rule_id == "ai-ollama-qwen3-8b"));
@@ -428,7 +456,7 @@ mod tests {
             vec![0u8; 100],
         )
         .unwrap();
-        let rows = ollama_models(&root);
+        let rows = ollama_models(&root, &CancelToken::new());
         let model_a: Vec<_> = rows
             .iter()
             .filter(|r| r.rule_id == "ai-ollama-a-latest")
@@ -472,7 +500,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join(".ollama/models/blobs/sha256-bbb"), vec![0u8; 10]).unwrap();
-        let rows = ollama_models(&root);
+        let rows = ollama_models(&root, &CancelToken::new());
         assert_eq!(rows[0].label, "Ollama · llama3/latest");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -483,7 +511,7 @@ mod tests {
         let hub = root.join(".cache/huggingface/hub/models--bert--base");
         std::fs::create_dir_all(hub.join("snapshots/x")).unwrap();
         std::fs::write(hub.join("snapshots/x/model.bin"), vec![7u8; 4096]).unwrap();
-        let rows = huggingface_cache(&root);
+        let rows = huggingface_cache(&root, &CancelToken::new());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].label, "HuggingFace · bert/base");
         assert_eq!(rows[0].size.as_u64(), 4096);

@@ -53,7 +53,7 @@ export function PrivacyPage({
   embedded?: boolean;
   onBadge?: (value: string | null) => void;
 } = {}) {
-  const { t, lang } = useI18n();
+  const { t, lang, bin } = useI18n();
   const { push } = useToast();
   const [items, setItems] = useState<CleanupItem[]>([]);
   const [scanId, setScanId] = useState<string | null>(null);
@@ -123,8 +123,14 @@ export function PrivacyPage({
   // Hub badge: trace groups found by the auto-scan, or null when clean.
   useEffect(() => {
     if (!embedded || !onBadge) return;
-    onBadge(groups.length > 0 ? `${groups.length} 类痕迹` : null);
-  }, [embedded, groups.length, onBadge]);
+    onBadge(
+      groups.length > 0
+        ? groups.length === 1
+          ? t("1 trace type", "1 类痕迹")
+          : t(`${groups.length} trace types`, `${groups.length} 类痕迹`)
+        : null,
+    );
+  }, [embedded, groups.length, onBadge, t]);
 
   const clean = async () => {
     if (!scanId || picked.size === 0) return;
@@ -133,8 +139,8 @@ export function PrivacyPage({
       const outcome = await api.privacyDelete(jobId(), scanId, [...picked]);
       push(
         lang === "zh"
-          ? `已清除 ${outcome.removed} 项隐私痕迹（${formatBytes(outcome.freed)}）；这些删除不进回收站，明细见历史记录`
-          : `Cleared ${outcome.removed} traces (${formatBytes(outcome.freed)}); these deletions skip the Recycle Bin — see History`,
+          ? `已清除 ${outcome.removed} 项隐私痕迹（${formatBytes(outcome.freed)}）；这些删除不进入${bin}，明细见历史记录`
+          : `Cleared ${outcome.removed} traces (${formatBytes(outcome.freed)}); these deletions skip the ${bin} — see History`,
         "success",
       );
       await scan();
@@ -158,13 +164,13 @@ export function PrivacyPage({
         icon={<EyeOff size={16} />}
         title={t("Privacy traces", "隐私痕迹")}
         hint={t(
-          "Select what to clear. Locked items need the browser or app closed first.",
-          "选择要清除的痕迹；锁定的项目需要先关闭对应浏览器或应用。",
+          "Locked items need the browser or app closed first.",
+          "锁定的项目需要先关闭对应浏览器或应用。",
         )}
         actions={
           <div className="row-actions">
             <Button variant="ghost" onClick={() => void scan()} disabled={scanning || cleaning}>
-              {scanning ? t("Refreshing…", "正在刷新…") : t("Re-scan", "重新扫描")}
+              {scanning ? t("Refreshing…", "正在刷新…") : t("Rescan", "重新扫描")}
             </Button>
             <Button
               variant="danger"
@@ -189,15 +195,10 @@ export function PrivacyPage({
             </Badge>
           }
         >
-          {picked.size > 0
-            ? t(
-                "These deletions skip the Recycle Bin on purpose; History still lists every path.",
-                "这些删除有意绕过回收站；历史记录仍会逐条登记路径与大小。",
-              )
-            : t(
-                "These deletions skip the Recycle Bin on purpose; History still lists every path.",
-                "这些删除有意绕过回收站；历史记录仍会逐条登记路径与大小。",
-              )}
+          {t(
+            `These deletions skip the ${bin}; History records every path.`,
+            `这些删除不进入${bin}，历史记录会保留每条路径。`,
+          )}
         </Notice>
         <div className="row-list">
           {groups.map((group) => {

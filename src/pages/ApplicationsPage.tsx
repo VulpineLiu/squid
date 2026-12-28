@@ -1,5 +1,4 @@
 import {
-  AppWindow,
   ChevronRight,
   FolderOpen,
   Hammer,
@@ -21,7 +20,6 @@ import {
   Button,
   Checkbox,
   ConfirmDialog,
-  EmptyState,
   InlineError,
   Notice,
   PageHeader,
@@ -179,8 +177,7 @@ export function ApplicationsPage({
   return (
     <div className="page apps-page">
       <PageHeader
-        eyebrow={t("Applications", "应用程序")}
-        title={t("Uninstall completely", "卸载，干净彻底")}
+        title={t("Uninstall apps", "应用卸载")}
         actions={
           workspace.scanned ? (
             <Button
@@ -189,7 +186,7 @@ export function ApplicationsPage({
               onClick={() => void workspace.scan()}
               disabled={workspace.scanning || workspace.deleting}
             >
-              {t("Scan again", "重新扫描")}
+              {t("Rescan", "重新扫描")}
             </Button>
           ) : undefined
         }
@@ -277,7 +274,6 @@ export function ApplicationsPage({
                     {planIcon ? <img src={planIcon} alt="" /> : workspace.plan.app.name.slice(0, 1).toUpperCase()}
                   </span>
                   <div>
-                    <span className="plan-kicker">{t("Removal plan", "卸载方案")}</span>
                     <h2>{workspace.plan.app.name}</h2>
                     <p>
                       {workspace.plan.app.version
@@ -316,8 +312,8 @@ export function ApplicationsPage({
                     <strong>{t("Incomplete install", "安装不完整")}</strong>
                     <br />
                     {t(
-                      "The program files are already gone; only its registry record and leftovers remain. Removing the record makes Windows stop listing it.",
-                      "程序本体已经不存在，只剩下注册表记录和残留文件。清除记录后，系统将不再列出这个应用。",
+                      "The program files are gone. Clearing the record removes the app from the system list.",
+                      "程序文件已不存在；清除记录后，该应用会从系统应用列表中移除。",
                     )}
                   </Notice>
                 ) : null}
@@ -400,12 +396,6 @@ export function ApplicationsPage({
                   <ShieldCheck size={26} />
                 </span>
                 <h2>{t("Choose an application", "选择一个应用")}</h2>
-                <p>
-                  {t(
-                    "Squid will map its caches, settings and support files before offering to remove anything.",
-                    "Squid 会先整理应用的缓存、设置与支持文件，再让您决定是否移除。",
-                  )}
-                </p>
               </div>
             )}
           </aside>
@@ -413,23 +403,15 @@ export function ApplicationsPage({
       ) : null}
 
       {!workspace.scanned && !workspace.scanning ? (
-        <EmptyState
-          icon={<AppWindow size={29} />}
-          title={t("See what is installed", "查看已安装的应用")}
-          description={t(
-            "Scan your applications to remove an app completely, including files that would otherwise stay behind.",
-            "扫描应用后可连同原本会遗留的文件一起移除。",
-          )}
-          action={
-            <Button
-              variant="primary"
-              icon={<Search size={16} />}
-              onClick={() => void workspace.scan()}
-            >
-              {t("Scan applications", "扫描应用程序")}
-            </Button>
-          }
-        />
+        <div className="empty-state">
+          <Button
+            variant="primary"
+            icon={<Search size={16} />}
+            onClick={() => void workspace.scan()}
+          >
+            {t("Scan applications", "扫描应用程序")}
+          </Button>
+        </div>
       ) : null}
 
       <ConfirmDialog

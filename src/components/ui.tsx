@@ -56,15 +56,15 @@ export const CATEGORY_META: Record<Category, CategoryMeta> = {
     en: "App caches",
     zh: "应用缓存",
     blurbEn: "Caches apps can rebuild",
-    blurbZh: "应用可自动重建的缓存",
+    blurbZh: "可自动重建的缓存",
     icon: AppWindow,
     tone: "cyan",
   },
   "browser-caches": {
     en: "Browser caches",
     zh: "浏览器缓存",
-    blurbEn: "Web content and offline data",
-    blurbZh: "网页内容与离线数据",
+    blurbEn: "Web caches and offline data",
+    blurbZh: "网页缓存与离线数据",
     icon: Globe2,
     tone: "violet",
   },
@@ -85,7 +85,7 @@ export const CATEGORY_META: Record<Category, CategoryMeta> = {
     tone: "indigo",
   },
   "project-artifacts": {
-    en: "Build artefacts",
+    en: "Build artifacts",
     zh: "构建产物",
     blurbEn: "Regenerable project build folders",
     blurbZh: "可重新生成的构建目录",
@@ -103,48 +103,48 @@ export const CATEGORY_META: Record<Category, CategoryMeta> = {
   "language-packs": {
     en: "Language packs",
     zh: "语言包",
-    blurbEn: "Unused voice and localisation data",
-    blurbZh: "未使用的语音与本地化数据",
+    blurbEn: "Unused voice and language data",
+    blurbZh: "未使用的语音与语言数据",
     icon: Languages,
     tone: "pink",
   },
   leftovers: {
     en: "Leftovers",
     zh: "卸载残留",
-    blurbEn: "Data left by removed applications",
-    blurbZh: "已删除应用留下的数据",
+    blurbEn: "Data left by uninstalled applications",
+    blurbZh: "已卸载应用留下的数据",
     icon: Puzzle,
     tone: "amber",
   },
   "update-installers": {
     en: "Update installers",
     zh: "升级安装包",
-    blurbEn: "Installer packages apps keep after updating",
-    blurbZh: "应用升级后留下的安装包，需要时会自动重新下载",
+    blurbEn: "Installers kept after updating; apps can download them again",
+    blurbZh: "升级后保留的安装包，可重新下载",
     icon: DownloadCloud,
     tone: "green",
   },
   duplicates: {
     en: "Duplicate files",
     zh: "重复文件",
-    blurbEn: "Byte-identical copies confirmed by full hashing",
-    blurbZh: "全量哈希确认的完全相同文件",
+    blurbEn: "Identical files confirmed by full hashing",
+    blurbZh: "经全量校验的相同文件",
     icon: CopyX,
     tone: "orange",
   },
   "ai-tools": {
     en: "AI tools & models",
     zh: "AI 工具与模型",
-    blurbEn: "Local models and caches that re-download on demand",
-    blurbZh: "本地模型与缓存；模型删除后需重新下载",
+    blurbEn: "Local models and caches; deleted models download again",
+    blurbZh: "本地模型与缓存，删除后需重新下载",
     icon: Bot,
     tone: "violet",
   },
   privacy: {
     en: "Privacy traces",
     zh: "隐私痕迹",
-    blurbEn: "History and traces removed without a recycle bin",
-    blurbZh: "历史与痕迹；删除不进回收站",
+    blurbEn: "History and traces removed immediately",
+    blurbZh: "立即清除历史与痕迹",
     icon: EyeOff,
     tone: "slate",
   },
@@ -442,7 +442,7 @@ export function ProgressCard({
     const labels: Record<string, [string, string]> = {
       match: ["Finding candidates", "正在查找可清理项目"],
       measure: ["Measuring sizes", "正在计算大小"],
-      purge: ["Searching for build artefacts", "正在查找构建产物"],
+      purge: ["Searching for build artifacts", "正在查找构建产物"],
       verify: ["Checking Git and file ages", "正在核对 Git 与文件年龄"],
       delete: ["Removing approved items", "正在删除已确认项目"],
       apps: ["Reading installed applications", "正在读取已安装应用"],
@@ -450,7 +450,7 @@ export function ProgressCard({
       storage: ["Measuring folders", "正在测量文件夹"],
       files: ["Finding the largest files", "正在查找大文件"],
       bigfiles: ["Scanning every drive for large files", "正在遍历所有磁盘查找大文件"],
-      duplicates: ["Hashing duplicates (3-stage funnel)", "正在哈希校验重复文件（三级漏斗）"],
+      duplicates: ["Checking duplicate contents", "正在校验重复文件内容"],
       maintenance: ["Running the repair commands", "正在执行修复命令"],
       orphans: ["Finding unused leftovers", "正在查找孤立残留"],
     };
@@ -497,7 +497,7 @@ export function ProgressCard({
           </div>
         ) : null}
         <div className="progress-detail" title={detail}>
-          {detail || t("Working safely in the background…", "正在后台安全处理…")}
+          {detail || t("Working…", "正在处理…")}
         </div>
       </div>
       {onCancel ? (
@@ -1316,10 +1316,10 @@ export function ResultSummary({
       </div>
       <div className="result-actions">
         <Button variant="ghost" onClick={onHistory}>
-          {t("View history", "查看历史")}
+          {t("Open history", "打开历史记录")}
         </Button>
         <Button variant="primary" onClick={onAgain}>
-          {t("Scan again", "再次扫描")}
+          {t("Rescan", "重新扫描")}
         </Button>
       </div>
     </div>

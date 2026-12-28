@@ -5,14 +5,13 @@ import {
   Eraser,
   History,
   LayoutDashboard,
-  MonitorSmartphone,
   RefreshCw,
   Settings,
   ShieldCheck,
   Sparkles,
   Wrench,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppsWorkspace } from "./hooks/useAppsWorkspace";
 import { usePermissionsWorkspace } from "./hooks/usePermissionsWorkspace";
 import { useScanWorkspace } from "./hooks/useScanWorkspace";
@@ -32,7 +31,7 @@ import type {
 } from "./types";
 import { useToast } from "./components/ui";
 import { SetupPanel } from "./components/SetupPanel";
-import brandMarkUrl from "../src-tauri/icons/brand-mark.svg";
+import brandMarkUrl from "../src-tauri/icons/brand-mark.png";
 import { ApplicationsPage } from "./pages/ApplicationsPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { MaintenanceHubPage, type MaintTab } from "./pages/MaintenanceHubPage";
@@ -42,7 +41,6 @@ import { SecurityPage } from "./pages/SecurityPage";
 import { SettingsPage, type SettingsTab } from "./pages/SettingsPage";
 import { SpaceHubPage, type SpaceTab } from "./pages/SpaceHubPage";
 import { SystemPage } from "./pages/SystemPage";
-import { WidgetPage } from "./pages/WidgetPage";
 
 const NAV_GROUPS: {
   labelEn: string;
@@ -61,8 +59,8 @@ const NAV_GROUPS: {
     items: [
       {
         id: "overview",
-        labelEn: "Computer overview",
-        labelZh: "电脑概览",
+        labelEn: "Overview",
+        labelZh: "概览",
         icon: LayoutDashboard,
       },
       {
@@ -92,8 +90,8 @@ const NAV_GROUPS: {
     items: [
       {
         id: "permissions",
-        labelEn: "Permissions",
-        labelZh: "权限管理",
+        labelEn: "Startup manager",
+        labelZh: "启动项管理",
         icon: ShieldCheck,
       },
       {
@@ -116,27 +114,14 @@ const NAV_GROUPS: {
       },
     ],
   },
-  {
-    labelEn: "Desktop",
-    labelZh: "桌面",
-    items: [
-      {
-        id: "widget",
-        labelEn: "Desktop widget",
-        labelZh: "桌面小工具",
-        icon: MonitorSmartphone,
-      },
-    ],
-  },
 ];
 
 const PAGE_TITLES: Record<PageId, [string, string]> = {
-  overview: ["Computer overview", "电脑概览"],
+  overview: ["Overview", "概览"],
   space: ["Space cleaning", "空间清理"],
   applications: ["Uninstall apps", "应用卸载"],
-  permissions: ["Permissions", "权限管理"],
+  permissions: ["Startup manager", "启动项管理"],
   security: ["Security scan", "安全扫描"],
-  widget: ["Desktop widget", "桌面小工具"],
   maintenance: ["System maintenance", "系统维护"],
   system: ["Real-time monitor", "实时监控"],
   history: ["History", "历史记录"],
@@ -149,7 +134,10 @@ const LEGACY_PAGES: Record<string, PageId> = {
   purge: "space",
   storage: "space",
   startup: "permissions",
+  widget: "system",
 };
+
+type PendingRoutes = Awaited<ReturnType<typeof api.mainReady>>;
 
 function BrandMark({ small = false }: { small?: boolean }) {
   return (
@@ -162,14 +150,14 @@ function BrandMark({ small = false }: { small?: boolean }) {
   );
 }
 
-function LoadingScreen() {
+function LoadingScreen({ lang }: { lang: Language }) {
   return (
     <div className="app-loading">
       <div className="loading-orb">
         <BrandMark />
       </div>
       <strong>Squid</strong>
-      <span>Preparing your computer care workspace…</span>
+      <span>{lang === "zh" ? "正在加载…" : "Loading…"}</span>
       <div className="loading-track">
         <i />
       </div>
@@ -177,17 +165,17 @@ function LoadingScreen() {
   );
 }
 
-function BootstrapError({ message }: { message: string }) {
+function BootstrapError({ message, lang }: { message: string; lang: Language }) {
   return (
     <div className="app-loading is-error">
       <div className="loading-orb">
         <BrandMark />
       </div>
-      <strong>Squid could not start</strong>
+      <strong>{lang === "zh" ? "Squid 无法启动" : "Squid could not start"}</strong>
       <span>{message}</span>
       <button onClick={() => window.location.reload()}>
         <RefreshCw size={14} />
-        Try again
+        {lang === "zh" ? "重试" : "Try again"}
       </button>
     </div>
   );
@@ -228,6 +216,8 @@ export default function App() {
   // A process row can ask "where did this come from"; the monitor opens the
   // process tab already filtered to that path.
   const [processFilter] = useState<string | null>(null);
+  const pendingRoutes = useRef<PendingRoutes | null>(null);
+  const activeRouteFlush = useRef<((incoming?: PendingRoutes) => void) | null>(null);
   const cleanup = useScanWorkspace("cleanup", spaceDefaults);
   const purge = useScanWorkspace("purge", spaceDefaults);
   const apps = useAppsWorkspace();
@@ -237,7 +227,7 @@ export default function App() {
   // Only the 实时监控 top-process table needs the expensive per-pid walk;
   // the overview tiles ride the light refresh.
   const system = useSystemSnapshot(systemActive, 1800, page === "system");
-  const update = useUpdateFlow(bootstrap?.updateFeedUrl ?? "", autoCheck);
+  const update = useUpdateFlow();
 
   useEffect(() => {
     let cancelled = false;
@@ -281,58 +271,72 @@ export default function App() {
     };
   }, []);
 
-  /**
-   * A notification click goes to the findings, and brings the window back.
-   *
-   * Findings are the only thing Squid notifies about, so the tap needs no
-   * destination in its payload. The backend is asked as well because closing
-   * the window only hides it: the webview is gone, so nothing on this side can
-   * undo the hide, and a click that appeared to do nothing would look like a
-   * bug in the security feature rather than in window management.
-   */
   useEffect(() => {
     let cancelled = false;
-    let stop: { unregister: () => void } | null = null;
-    void import("@tauri-apps/plugin-notification")
-      .then(({ onAction }) =>
-        onAction(() => {
-          if (cancelled) return;
-          void api.securityOpen().catch(() => undefined);
-          void security.refresh();
-        }),
-      )
-      .then((listener) => {
-        if (cancelled) void listener.unregister();
-        else stop = listener;
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-      void stop?.unregister();
+    const stops: (() => void)[] = [];
+    const applyNavigation = (next: PageId) => {
+      const target = LEGACY_PAGES[next] ?? next;
+      setPage(target);
+      if (target === "space") setSpaceTab("junk");
+      if (target === "maintenance") setMaintTab("repair");
+      if (target === "security") void security.refresh();
     };
-  }, [security]);
-
-  useEffect(() => {
-    let cancelled = false;
-    let unlisten: (() => void) | null = null;
-    void api
-      .onNavigate((next) => {
-        if (cancelled) return;
-        const target = LEGACY_PAGES[next] ?? next;
-        setPage(target);
-        if (target === "space") setSpaceTab("junk");
-        if (target === "maintenance") setMaintTab("repair");
-        if (target === "security") void security.refresh();
-      })
-      .then((stop) => {
-        if (cancelled) stop();
-        else unlisten = stop;
+    const openUpdates = () => {
+      setSettingsTab("updates");
+      setPage("settings");
+    };
+    const flushPending = (incoming?: PendingRoutes) => {
+      const queued = pendingRoutes.current;
+      pendingRoutes.current = null;
+      const page = incoming?.page ?? queued?.page ?? null;
+      if (page) applyNavigation(page);
+      if (incoming?.openUpdates || queued?.openUpdates) openUpdates();
+    };
+    activeRouteFlush.current = flushPending;
+    const connect = async () => {
+      const stopNavigation = await api.onNavigate((next) => {
+        if (!cancelled) applyNavigation(next);
       });
+      if (cancelled) {
+        stopNavigation();
+        return;
+      }
+      stops.push(stopNavigation);
+
+      const stopUpdates = await api.onOpenUpdates(() => {
+        if (!cancelled) openUpdates();
+      });
+      if (cancelled) {
+        stopUpdates();
+        return;
+      }
+      stops.push(stopUpdates);
+
+      // Only now may the backend emit directly. Routes requested during the
+      // rebuild are handed back by this same call.
+      const pending = await api.mainReady();
+      if (cancelled) {
+        // mainReady has already consumed the route. Keep it for the replacement
+        // effect instead of dropping it during cleanup.
+        const queued = pendingRoutes.current;
+        pendingRoutes.current = {
+          page: pending.page ?? queued?.page ?? null,
+          openUpdates: pending.openUpdates || queued?.openUpdates || false,
+        };
+        activeRouteFlush.current?.();
+        return;
+      }
+      flushPending(pending);
+    };
+    void connect().catch(() => undefined);
     return () => {
       cancelled = true;
-      unlisten?.();
+      if (activeRouteFlush.current === flushPending) {
+        activeRouteFlush.current = null;
+      }
+      for (const stop of stops) stop();
     };
-  }, [security]);
+  }, [security.refresh]);
 
   useEffect(() => {
     const order: PageId[] = ([
@@ -343,7 +347,6 @@ export default function App() {
       "security",
       "maintenance",
       "system",
-      "widget",
       "history",
     ] as PageId[]).filter(
       (id) => id !== "maintenance" || bootstrap?.platform === "windows",
@@ -407,8 +410,8 @@ export default function App() {
     setPage("settings");
   }, []);
 
-  if (bootError) return <BootstrapError message={bootError} />;
-  if (!bootstrap || !settings) return <LoadingScreen />;
+  if (bootError) return <BootstrapError message={bootError} lang={lang} />;
+  if (!bootstrap || !settings) return <LoadingScreen lang={lang} />;
 
   const deleteMode: DeleteMode = settings.deleteMode;
   const activeUpdate =
@@ -432,6 +435,7 @@ export default function App() {
             snapshot={system.snapshot}
             cleanup={cleanup}
             purge={purge}
+            security={security}
             onNavigate={setPage}
             onOpenSpaceTab={(tab) => {
               setSpaceTab(tab);
@@ -456,9 +460,8 @@ export default function App() {
           <PermissionsPage workspace={permissions} platform={bootstrap.platform} />
         ) : null}
         {page === "security" ? (
-          <SecurityPage security={security} onOpenStartup={() => setPage("permissions")} />
+          <SecurityPage security={security} />
         ) : null}
-        {page === "widget" ? <WidgetPage /> : null}
         {page === "maintenance" ? (
           <MaintenanceHubPage
             initialTab={maintTab}
@@ -542,7 +545,7 @@ function AppChrome({
           <BrandMark />
           <div>
             <strong>Squid</strong>
-            <span>{t("Give your computer a bath", "给你的电脑洗个澡")}</span>
+            <span>{t("Cleanup & maintenance", "系统清理与维护")}</span>
           </div>
         </div>
 
@@ -630,15 +633,6 @@ function AppChrome({
               <ShieldCheck size={13} />
               {t("Local & private", "本地与私密")}
             </span>
-            {updateVersion ? (
-              <button
-                className="topbar-update"
-                onClick={() => onOpenSettings("updates")}
-              >
-                <Sparkles size={13} />
-                {t("Update", "更新")} {updateVersion}
-              </button>
-            ) : null}
           </div>
         </header>
         <div className="page-scroll" key={page}>

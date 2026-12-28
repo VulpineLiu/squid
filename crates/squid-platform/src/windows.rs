@@ -571,9 +571,7 @@ impl Platform for Windows {
                 .filter_map(|name| name.ok())
                 .collect::<Vec<_>>();
             for name in names {
-                if cancel.is_cancelled() {
-                    return Ok(apps);
-                }
+                cancel.check()?;
                 let Ok(key) = hive.open_subkey(&name) else {
                     continue;
                 };
@@ -662,7 +660,7 @@ impl Platform for Windows {
                         } else {
                             squid_core::ItemKind::File
                         };
-                        Some(squid_core::fs::measure(target, kind).allocated)
+                        Some(squid_core::fs::measure_cancellable(target, kind, cancel)?.allocated)
                     })
                     .unwrap_or_default();
                 let mut source = package_source(&path, source);
@@ -693,6 +691,7 @@ impl Platform for Windows {
                 });
             }
         }
+        cancel.check()?;
         apps.sort_by_key(|app| app.name.to_lowercase());
         Ok(apps)
     }

@@ -60,6 +60,9 @@ pub fn discover_bundles(dir: &Path, max_depth: usize, cancel: &CancelToken) -> V
             continue;
         };
         for entry in entries.flatten() {
+            if cancel.is_cancelled() {
+                break;
+            }
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
@@ -98,6 +101,31 @@ pub fn app_from_bundle(
     running: &[String],
     measure: bool,
 ) -> Option<AppInfo> {
+    app_from_bundle_inner(path, source, running, measure, None)
+}
+
+/// Same as [`app_from_bundle`], but stops before or during the size walk when
+/// the inventory scan is cancelled.
+pub fn app_from_bundle_cancellable(
+    path: PathBuf,
+    source: &str,
+    running: &[String],
+    measure: bool,
+    cancel: &CancelToken,
+) -> Option<AppInfo> {
+    app_from_bundle_inner(path, source, running, measure, Some(cancel))
+}
+
+fn app_from_bundle_inner(
+    path: PathBuf,
+    source: &str,
+    running: &[String],
+    measure: bool,
+    cancel: Option<&CancelToken>,
+) -> Option<AppInfo> {
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return None;
+    }
     let dir_name = path
         .file_name()
         .map(|n| n.to_string_lossy().trim_end_matches(".app").to_string())
@@ -117,11 +145,13 @@ pub fn app_from_bundle(
             .clone()
             .or_else(|| bundle.version.clone()),
         size: if measure {
-            Bytes(
-                squid_core::fs::measure(&path, squid_core::ItemKind::Path)
-                    .allocated
-                    .as_u64(),
-            )
+            let info = match cancel {
+                Some(token) => {
+                    squid_core::fs::measure_cancellable(&path, squid_core::ItemKind::Path, token)?
+                }
+                None => squid_core::fs::measure(&path, squid_core::ItemKind::Path),
+            };
+            Bytes(info.allocated.as_u64())
         } else {
             Bytes::ZERO
         },
@@ -200,6 +230,17 @@ pub fn stem_lower(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancelled_inventory_does_not_measure_an_application_bundle() {
+        let root = std::env::temp_dir().join(format!("squid-app-cancel-{}", std::process::id()));
+        let bundle = root.join("Probe.app");
+        std::fs::create_dir_all(bundle.join("Contents")).unwrap();
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        assert!(app_from_bundle_cancellable(bundle, "test", &[], true, &cancel).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     #[cfg(any(target_os = "macos", target_os = "windows"))]

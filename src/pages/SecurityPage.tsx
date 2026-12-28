@@ -10,7 +10,6 @@ import {
   FolderCheck,
   FolderSearch,
   FolderX,
-  HardDriveDownload,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -33,6 +32,7 @@ import {
   EmptyState,
   InlineError,
   Modal,
+  Notice,
   PageHeader,
   ProgressCard,
   Row,
@@ -73,14 +73,8 @@ function trustableEvidenceKey(finding: Finding): string | null {
  * Full Disk Access was refused shows the gap beside the result rather than
  * underneath it.
  */
-export function SecurityPage({
-  security,
-  onOpenStartup,
-}: {
-  security: SecurityWorkspace;
-  onOpenStartup: () => void;
-}) {
-  const { t } = useI18n();
+export function SecurityPage({ security }: { security: SecurityWorkspace }) {
+  const { t, bin } = useI18n();
   const { push } = useToast();
   const [filter, setFilter] = useState<Filter>("all");
   const [detail, setDetail] = useState<Finding | null>(null);
@@ -185,9 +179,13 @@ export function SecurityPage({
   if (!status) {
     return (
       <div className="page is-stacked">
-        <PageHeader
-          title={t("Checking this machine…", "正在检查这台电脑…")}
-        />
+        <PageHeader title={t("Security scan", "安全扫描")} />
+        {!security.error ? (
+          <p className="row-empty">
+            <RefreshCw size={16} className="spin" />
+            {t("Loading security status…", "正在读取安全状态…")}
+          </p>
+        ) : null}
         {security.error ? <InlineError message={security.error} /> : null}
       </div>
     );
@@ -196,11 +194,7 @@ export function SecurityPage({
   return (
     <div className="page is-stacked">
       <PageHeader
-        title={
-          scan
-            ? t("The last scan, and what to do about it", "上次扫描的结果，以及下一步")
-            : t("Nothing has been scanned yet", "还没有扫描过这台电脑")
-        }
+        title={t("Security scan", "安全扫描")}
         actions={
           <>
             <Button
@@ -298,13 +292,10 @@ export function SecurityPage({
                     `${counts.trusted} 项已信任内容已隐藏，可在“设置 → 安全”中管理。`,
                   )
                 : scan.coverageComplete
-                  ? t(
-                      "Files the scan never opened are listed in the coverage card above.",
-                      "未检查的范围见上方覆盖说明。",
-                    )
+                  ? undefined
                   : t(
-                      "Part of this scan could not be read. See the coverage card above.",
-                      "本次扫描有部分目录无法读取，请查看上方覆盖范围。",
+                      "Some folders could not be read. See the coverage card above.",
+                      "部分目录无法读取，未检查范围见上方覆盖说明。",
                     )
             }
           />
@@ -342,7 +333,7 @@ export function SecurityPage({
         onDelete={(id) => setDeleting(id)}
       />
 
-      <ActivityCard status={status} onOpenStartup={onOpenStartup} />
+      <ActivityCard status={status} />
 
       <Modal
         open={Boolean(detail)}
@@ -443,8 +434,8 @@ export function SecurityPage({
         confirmLabel={t("Delete for good", "永久删除")}
         cancelLabel={t("Cancel", "取消")}
         message={t(
-          "This removes the only copy squid is holding. It does not go to the Trash.",
-          "这会删除 Squid 保存的唯一副本，且不会进入废纸篓。",
+          `This removes the only copy Squid is holding. It does not go to the ${bin}.`,
+          `这会删除 Squid 保存的唯一副本，且不会进入${bin}。`,
         )}
         onConfirm={() => deleting && void act(() => security.purge(deleting))}
         onClose={() => setDeleting(null)}
@@ -495,8 +486,8 @@ function ProtectionCard({
         </div>
         <p>
           {t(
-            "Read only. Squid never starts, stops or updates it.",
-            "只读。Squid 不会开启、关闭或更新它。",
+            "Read-only. Squid never changes these system protection settings.",
+            "只读。Squid 不会更改系统防护设置。",
           )}
         </p>
         {protection.notes.length ? (
@@ -575,7 +566,7 @@ function CoverageCard({
   security: SecurityWorkspace;
   onToggleScope: () => void;
 }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const { push } = useToast();
   const [updating, setUpdating] = useState(false);
   const intel = status.intel;
@@ -608,43 +599,32 @@ function CoverageCard({
                   }。`,
                 )
               : t(
-                  "Squid has read nothing yet, so there is no result that could be called clean.",
-                  "Squid 还没有读取过任何内容，因此不能称其为安全。",
+                  "No files have been checked yet, so the result cannot be called clean.",
+                  "尚未检查任何文件，因此不能判断是否安全。",
                 )}
           </p>
         </div>
-        <Badge tone={tone === "success" ? "success" : tone === "warning" ? "warning" : "neutral"}>
-          {lang === "zh"
-            ? !scan
-              ? "未扫描"
-              : restricted
-                ? "受限"
-                : "完整"
-            : !scan
-              ? "not scanned"
-              : restricted
-                ? "limited"
-                : "complete"}
-        </Badge>
       </div>
 
       {access === "denied" || access === "unknown" ? (
-        <div className="notice">
-          <span>
-            <AlertTriangle size={14} />
-            {t(
-              "Without Full Disk Access, protected folders are skipped and reported as unchecked.",
-              "没有完全磁盘访问权限时，受保护目录会被跳过并标注为未检查。",
-            )}
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void api.openFullDiskAccessSettings().catch(() => undefined)}
-          >
-            {t("Open System Settings", "打开系统设置")}
-          </Button>
-        </div>
+        <Notice
+          tone="warning"
+          icon={<AlertTriangle size={14} />}
+          actions={
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void api.openFullDiskAccessSettings().catch(() => undefined)}
+            >
+              {t("Open System Settings", "打开系统设置")}
+            </Button>
+          }
+        >
+          {t(
+            "Without Full Disk Access, protected folders are skipped and reported as unchecked.",
+            "没有完全磁盘访问权限时，受保护目录会被跳过并标注为未检查。",
+          )}
+        </Notice>
       ) : null}
 
       {scan?.gaps.length ? (
@@ -936,7 +916,7 @@ function QuarantineCard({
   onRestore: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, bin } = useI18n();
   const items = status.quarantine;
   return (
     <Section
@@ -946,12 +926,12 @@ function QuarantineCard({
           ? t(
               `${formatCount(items.length)} items · ${formatBytes(
                 status.quarantineSize,
-              )} · held where they cannot run`,
+              )}`,
               `${formatCount(items.length)} 项 · ${formatBytes(
                 status.quarantineSize,
-              )} · 存放位置无法执行`,
+              )}`,
             )
-          : t("Empty — nothing has been moved out of the way.", "空的——没有文件被移走。")
+          : undefined
       }
       actions={
         <Button
@@ -967,8 +947,8 @@ function QuarantineCard({
       {items.length === 0 ? (
         <p className="empty-inline">
           {t(
-            "Only files squid moved are held here. This is not the Trash.",
-            "这里只保存 Squid 移动的文件，不是废纸篓。",
+            `Only files Squid moved are held here. This is not the ${bin}.`,
+            `这里只保存 Squid 移动的文件，不是${bin}。`,
           )}
         </p>
       ) : (
@@ -1010,13 +990,7 @@ function QuarantineCard({
   );
 }
 
-function ActivityCard({
-  status,
-  onOpenStartup,
-}: {
-  status: SecurityStatus;
-  onOpenStartup: () => void;
-}) {
+function ActivityCard({ status }: { status: SecurityStatus }) {
   const { t } = useI18n();
   const activity = status.activity;
   if (!activity.length) return null;
@@ -1031,10 +1005,6 @@ function ActivityCard({
           </li>
         ))}
       </ul>
-      <button className="text-button" onClick={onOpenStartup}>
-        <HardDriveDownload size={13} />
-        {t("Manage startup items", "管理启动项")}
-      </button>
     </Section>
   );
 }

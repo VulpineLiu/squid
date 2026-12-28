@@ -110,12 +110,18 @@ export function ageLabel(secs: number, lang: "zh" | "en"): string {
     if (days < 1) return "今天有改动";
     if (days < 30) return `${days} 天未修改`;
     if (days < 365) return `${Math.floor(days / 30)} 个月未修改`;
-    return `${(days / 365).toFixed(days < 730 ? 1 : 0)} 年未修改`;
+    const yearValue = days < 730 ? Number((days / 365).toFixed(1)) : Math.floor(days / 365);
+    return `${yearValue} 年未修改`;
   }
   if (days < 1) return "written today";
-  if (days < 30) return `${days} days untouched`;
-  if (days < 365) return `${Math.floor(days / 30)} months untouched`;
-  return `${(days / 365).toFixed(days < 730 ? 1 : 0)} years untouched`;
+  if (days < 30) return `${days} ${days === 1 ? "day" : "days"} untouched`;
+  if (days < 365) {
+    const months = Math.floor(days / 30);
+    return `${months} ${months === 1 ? "month" : "months"} untouched`;
+  }
+  const exactYears = days / 365;
+  const yearValue = days < 730 ? Number(exactYears.toFixed(1)) : Math.floor(exactYears);
+  return `${yearValue} ${yearValue === 1 ? "year" : "years"} untouched`;
 }
 
 /* "12 分钟前" for cache freshness lines. */

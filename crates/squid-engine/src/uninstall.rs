@@ -29,6 +29,7 @@ pub fn scan_apps(
 ) -> squid_core::Result<Vec<AppInfo>> {
     progress.phase("apps", "reading the application inventory");
     let apps = engine.platform().list_apps(cancel, size_apps)?;
+    cancel.check()?;
     progress.note(format!("{} applications found", apps.len()));
     Ok(apps)
 }
@@ -185,6 +186,7 @@ pub fn build_plan(
     // 2. Leftovers. One readdir pass per root, reused for every match.
     let roots = engine.platform().leftover_roots();
     let index = LeftoverIndex::build(&roots, cancel);
+    cancel.check()?;
     progress.note(format!(
         "indexed {} leftover candidates for {}",
         index.entry_count(),
@@ -192,6 +194,7 @@ pub fn build_plan(
     ));
     let categories = category_index(&roots);
     for matched in index.match_app(app.bundle_id.as_deref(), &app.name) {
+        cancel.check()?;
         if skip_leftover(&matched.path, &app.path) {
             continue;
         }
@@ -284,7 +287,7 @@ fn measure(
             Some(targets.len() as u64),
             targets.get(index).map(|(path, _)| path.clone()),
         );
-    });
+    })?;
     for (item, info) in plan.items.iter_mut().zip(sizes) {
         item.size = info.logical;
         item.allocated = info.allocated;

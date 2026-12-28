@@ -60,6 +60,8 @@ export interface SecurityPatch {
 }
 
 export const api = {
+  mainReady: () =>
+    invoke<{ page: PageId | null; openUpdates: boolean }>("main_ready"),
   bootstrap: () => invoke<Bootstrap>("bootstrap"),
   cancelJob: (jobId: string) => invoke<boolean>("cancel_job", { jobId }),
   cleanupScan: (
@@ -153,7 +155,7 @@ export const api = {
     invoke<void>("popup_rule_update", { index, enabled, resetCount }),
   popupRuleRemove: (index: number) => invoke<void>("popup_rule_remove", { index }),
   popupWatcherSet: (enabled: boolean) => invoke<void>("popup_watcher_set", { enabled }),
-  widgetGet: () => invoke<{ prefs: WidgetPrefs }>("widget_get"),
+  widgetGet: () => invoke<{ prefs: WidgetPrefs; language: "zh" | "en" }>("widget_get"),
   widgetSet: (patch: WidgetPatch) => invoke<WidgetPrefs>("widget_set", { patch }),
   widgetHide: () => invoke<void>("widget_hide"),
   updateCheck: () => invoke<UpdateCheckResult>("update_check"),
@@ -201,6 +203,8 @@ export const api = {
     listen<UpdateStatus | null>("update://status", (event) => handler(event.payload)),
   onNavigate: (handler: (page: PageId) => void) =>
     listen<PageId>("squid://navigate", (event) => handler(event.payload)),
+  onOpenUpdates: (handler: () => void) =>
+    listen<unknown>("squid://open-updates", () => handler()),
   onWindowVisible: (handler: (visible: boolean) => void) =>
     listen<boolean>("squid://visible", (event) => handler(event.payload)),
   onSecurityScan: (handler: (scan: SecurityScan) => void) =>

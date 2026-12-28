@@ -1,10 +1,12 @@
 //! macOS adapter: `.app` bundles, sandbox containers, launch services.
 
-use crate::apps::{app_from_bundle, discover_bundles};
+use crate::apps::{app_from_bundle_cancellable, discover_bundles};
 use crate::{
-    AppSource, Device, LeftoverRoot, LifecycleReport, Naming, Platform, PlatformId, TrashTarget,
+    AppSource, Device, HardwareInfo, LeftoverRoot, LifecycleReport, Naming, Platform, PlatformId,
+    TrashTarget,
 };
 use rayon::prelude::*;
+use serde_json::Value;
 use squid_core::progress::CancelToken;
 use squid_core::{AppInfo, Category, Result, SquidError, Volume};
 use std::path::{Path, PathBuf};
@@ -15,6 +17,7 @@ pub struct MacOs;
 
 const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Versions/A/\
                           Frameworks/LaunchServices.framework/Versions/A/Support/lsregister";
+const SYSTEM_PROFILER: &str = "/usr/sbin/system_profiler";
 
 fn run(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
@@ -35,6 +38,152 @@ fn home() -> PathBuf {
 
 fn root(path: &str) -> PathBuf {
     PathBuf::from(path)
+}
+
+pub(crate) fn hardware_info() -> HardwareInfo {
+    run(
+        SYSTEM_PROFILER,
+        &[
+            "SPStorageDataType",
+            "SPDisplaysDataType",
+            "SPNVMeDataType",
+            "-json",
+        ],
+    )
+    .map(|json| parse_hardware_info(&json))
+    .unwrap_or_default()
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+}
+
+fn number(value: &Value, key: &str) -> u64 {
+    let Some(field) = value.get(key) else {
+        return 0;
+    };
+    field
+        .as_u64()
+        .or_else(|| field.as_str().and_then(|raw| raw.parse().ok()))
+        .unwrap_or(0)
+}
+
+fn disk_identity(raw: &str) -> (String, String) {
+    let raw = raw.trim();
+    match raw.split_once(' ') {
+        Some((vendor, model)) if vendor.eq_ignore_ascii_case("apple") => {
+            ("Apple".into(), model.trim().to_string())
+        }
+        _ => (String::new(), raw.to_string()),
+    }
+}
+
+fn physical_disk_size(root: &Value, model: &str) -> u64 {
+    if model.is_empty() {
+        return 0;
+    }
+    root.get("SPNVMeDataType")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|controller| controller.get("_items").and_then(Value::as_array))
+        .flatten()
+        .find(|disk| text(disk, "device_model").eq_ignore_ascii_case(model))
+        .map(|disk| number(disk, "size_in_bytes"))
+        .unwrap_or(0)
+}
+
+fn gpu_model(entry: &Value) -> &str {
+    let model = text(entry, "sppci_model");
+    if model.is_empty() {
+        text(entry, "_name")
+    } else {
+        model
+    }
+}
+
+fn parse_hardware_info(json: &str) -> HardwareInfo {
+    let Ok(root) = serde_json::from_str::<Value>(json) else {
+        return HardwareInfo::default();
+    };
+    let mut info = HardwareInfo::default();
+
+    let storage = root.get("SPStorageDataType").and_then(Value::as_array);
+    let root_volume = storage
+        .into_iter()
+        .flatten()
+        .find(|entry| text(entry, "mount_point") == "/")
+        .or_else(|| {
+            storage
+                .into_iter()
+                .flatten()
+                .find(|entry| entry.get("physical_drive").is_some())
+        });
+    let physical_drive = root_volume
+        .and_then(|entry| entry.get("physical_drive"))
+        .or_else(|| {
+            storage
+                .into_iter()
+                .flatten()
+                .find_map(|entry| entry.get("physical_drive"))
+        });
+    if let Some(drive) = physical_drive {
+        let raw_model = text(drive, "device_name");
+        let (vendor, model) = disk_identity(raw_model);
+        info.disk_vendor = vendor;
+        info.disk_model = model;
+        info.disk_bus = text(drive, "protocol").to_string();
+        info.disk_size_bytes = physical_disk_size(&root, raw_model);
+    }
+    if info.disk_size_bytes == 0 {
+        info.disk_size_bytes = root_volume
+            .map(|entry| number(entry, "size_in_bytes"))
+            .unwrap_or(0);
+    }
+
+    let displays = root.get("SPDisplaysDataType").and_then(Value::as_array);
+    let gpu = displays
+        .into_iter()
+        .flatten()
+        .find(|entry| {
+            text(entry, "sppci_device_type") == "spdisplays_gpu" && !gpu_model(entry).is_empty()
+        })
+        .or_else(|| {
+            displays
+                .into_iter()
+                .flatten()
+                .find(|entry| !gpu_model(entry).is_empty())
+        });
+    if let Some(entry) = gpu {
+        let raw_vendor = {
+            let vendor = text(entry, "spdisplays_vendor");
+            if vendor.is_empty() {
+                text(entry, "sppci_vendor")
+            } else {
+                vendor
+            }
+        };
+        let model = gpu_model(entry);
+        info.gpu_vendor = raw_vendor
+            .strip_prefix("sppci_vendor_")
+            .unwrap_or(raw_vendor)
+            .to_string();
+        if info.gpu_vendor.is_empty() {
+            info.gpu_vendor = model
+                .split_whitespace()
+                .next()
+                .filter(|vendor| vendor.eq_ignore_ascii_case("apple"))
+                .map(|_| "Apple".to_string())
+                .unwrap_or_default();
+        }
+        info.gpu_model = model.to_string();
+    }
+
+    info
 }
 
 impl Platform for MacOs {
@@ -76,7 +225,7 @@ impl Platform for MacOs {
 
     fn graphics_adapter(&self) -> String {
         run(
-            "/usr/sbin/system_profiler",
+            SYSTEM_PROFILER,
             &["SPDisplaysDataType", "-detailLevel", "mini"],
         )
         .map(|text| {
@@ -137,11 +286,17 @@ impl Platform for MacOs {
             for path in discover_bundles(&source.dir, source.depth, cancel) {
                 bundles.push((path, source.label.clone()));
             }
+            cancel.check()?;
         }
-        let mut apps: Vec<AppInfo> = bundles
+        cancel.check()?;
+        let measured: Vec<Option<AppInfo>> = bundles
             .par_iter()
-            .filter_map(|(path, source)| app_from_bundle(path.clone(), source, &running, size_apps))
+            .map(|(path, source)| {
+                app_from_bundle_cancellable(path.clone(), source, &running, size_apps, cancel)
+            })
             .collect();
+        cancel.check()?;
+        let mut apps: Vec<AppInfo> = measured.into_iter().flatten().collect();
         apps.sort_by(|a, b| {
             b.size
                 .cmp(&a.size)
@@ -385,4 +540,97 @@ fn cask_for_bundle(app_path: &Path) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_apple_silicon_storage_and_gpu() {
+        let info = parse_hardware_info(
+            r#"{
+              "SPStorageDataType": [
+                {
+                  "mount_point": "/System/Volumes/Data",
+                  "size_in_bytes": 494384795648,
+                  "physical_drive": {
+                    "device_name": "APPLE SSD AP0512R",
+                    "protocol": "Apple Fabric"
+                  }
+                },
+                {
+                  "mount_point": "/",
+                  "size_in_bytes": 494384795648,
+                  "physical_drive": {
+                    "device_name": "APPLE SSD AP0512R",
+                    "protocol": "Apple Fabric"
+                  }
+                }
+              ],
+              "SPDisplaysDataType": [
+                {
+                  "_name": "Apple M1 Pro",
+                  "spdisplays_vendor": "sppci_vendor_Apple",
+                  "sppci_device_type": "spdisplays_gpu",
+                  "sppci_model": "Apple M1 Pro"
+                }
+              ],
+              "SPNVMeDataType": [
+                {
+                  "_items": [
+                    {
+                      "device_model": "APPLE SSD AP0512R",
+                      "size_in_bytes": 500277792768
+                    }
+                  ]
+                }
+              ]
+            }"#,
+        );
+
+        assert_eq!(info.disk_vendor, "Apple");
+        assert_eq!(info.disk_model, "SSD AP0512R");
+        assert_eq!(info.disk_bus, "Apple Fabric");
+        assert_eq!(info.disk_size_bytes, 500_277_792_768);
+        assert_eq!(info.gpu_vendor, "Apple");
+        assert_eq!(info.gpu_model, "Apple M1 Pro");
+        assert_eq!(info.gpu_vram_bytes, 0);
+    }
+
+    #[test]
+    fn falls_back_to_the_root_volume_size() {
+        let info = parse_hardware_info(
+            r#"{
+              "SPStorageDataType": [
+                {
+                  "mount_point": "/",
+                  "size_in_bytes": 494384795648,
+                  "physical_drive": {
+                    "device_name": "APPLE SSD AP0512R",
+                    "protocol": "Apple Fabric"
+                  }
+                }
+              ],
+              "SPDisplaysDataType": [
+                {
+                  "_name": "Apple M1 Pro",
+                  "sppci_vendor": "sppci_vendor_Apple",
+                  "sppci_device_type": "spdisplays_gpu"
+                }
+              ]
+            }"#,
+        );
+
+        assert_eq!(info.disk_size_bytes, 494_384_795_648);
+        assert_eq!(info.gpu_vendor, "Apple");
+        assert_eq!(info.gpu_model, "Apple M1 Pro");
+    }
+
+    #[test]
+    fn invalid_profiler_output_leaves_the_defaults() {
+        let info = parse_hardware_info("not json");
+        assert!(info.disk_model.is_empty());
+        assert!(info.gpu_model.is_empty());
+    }
 }

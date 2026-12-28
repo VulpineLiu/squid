@@ -33,7 +33,6 @@ import {
   IconButton,
   InlineError,
   MetricBar,
-  Notice,
   PageHeader,
   Row,
   Section,
@@ -99,8 +98,8 @@ export function SystemPage({
       setWidget(next);
       push(
         enabled
-          ? t("Desktop widget is now on.", "桌面实时监控已显示。")
-          : t("Desktop widget is now hidden.", "桌面实时监控已隐藏。"),
+          ? t("Floating toolbar shown.", "悬浮工具栏已开启。")
+          : t("Floating toolbar hidden.", "悬浮工具栏已隐藏。"),
         "success",
       );
     } catch (reason) {
@@ -135,7 +134,7 @@ export function SystemPage({
   return (
     <div className="page system-page">
       <PageHeader
-        title={t("The pulse of your machine", "掌握设备的每一次呼吸")}
+        title={t("Real-time monitor", "实时监控")}
         actions={
           <Button
             variant="secondary"
@@ -170,33 +169,29 @@ export function SystemPage({
       ) : null}
 
       <div className="system-performance" hidden={tab !== "performance"}>
-        <Notice
-          icon={<MonitorSmartphone size={17} />}
-          actions={
-            widget ? (
-              <div className="row-actions">
-                <Badge tone={widget.enabled ? "success" : "neutral"}>
-                  {widget.enabled ? t("On desktop", "已显示") : t("Hidden", "已隐藏")}
-                </Badge>
-                <Toggle
-                  checked={widget.enabled}
-                  disabled={widgetBusy}
-                  onChange={(next) => void toggleWidget(next)}
-                  label={t("Desktop live monitor", "桌面实时监控")}
-                />
-              </div>
-            ) : (
-              <span>{t("Reading…", "读取中…")}</span>
-            )
-          }
-        >
-          <strong>{t("Desktop live monitor", "桌面实时监控")}</strong>
-          {" — "}
-          {t(
-            "Keep these live stats on your desktop. Open the settings from the top of the widget.",
-            "把实时数据固定在桌面；设置可在小工具顶部下拉打开。",
+        <section className={`system-widget-bar ${widget?.enabled ? "is-on" : ""}`}>
+          <span className="system-widget-icon" aria-hidden="true">
+            <MonitorSmartphone size={18} />
+          </span>
+          <div className="system-widget-copy">
+            <strong>{t("Floating toolbar", "悬浮工具栏")}</strong>
+          </div>
+          {widget ? (
+            <div className="system-widget-switch">
+              <span>{widget.enabled ? t("On", "已开启") : t("Off", "已关闭")}</span>
+              <Toggle
+                checked={widget.enabled}
+                disabled={widgetBusy}
+                onChange={(next) => void toggleWidget(next)}
+                label={t("Floating toolbar", "悬浮工具栏")}
+              />
+            </div>
+          ) : (
+            <span className="system-widget-loading">
+              {t("Reading…", "读取中…")}
+            </span>
           )}
-        </Notice>
+        </section>
 
         <div className="system-gauges">
         <Section
@@ -223,7 +218,7 @@ export function SystemPage({
               {snapshot?.cpu.logical_cores ?? 0} {t("logical", "逻辑")}
             </span>
             <span>
-              {t("Load", "负载")} {(snapshot?.cpu.load[0] ?? 0).toFixed(2)}
+              {t("Load avg", "平均负载")} {(snapshot?.cpu.load[0] ?? 0).toFixed(2)}
             </span>
           </div>
           <div className="core-bars">
@@ -273,7 +268,7 @@ export function SystemPage({
             </div>
             {(snapshot?.memory.installed ?? 0) > (snapshot?.memory.total ?? 0) ? (
               <div>
-                <span>{t("Reserved (GPU)", "硬件保留（含核显）")}</span>
+                <span>{t("Hardware reserved (incl. iGPU)", "硬件保留（含核显）")}</span>
                 <strong>
                   {formatMemoryBytes(
                     Math.max(
@@ -422,7 +417,6 @@ export function SystemPage({
         <Section
           className="health-side"
           title={t("Volumes", "磁盘卷")}
-          hint={t("Mounted storage and free space.", "已挂载存储与可用空间。")}
         >
           <div className="row-list">
             {(snapshot?.volumes ?? []).map((volume) => {

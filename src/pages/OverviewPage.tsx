@@ -1,7 +1,9 @@
 import {
+  AlertTriangle,
   AppWindow,
   ArrowRight,
   Boxes,
+  CheckCircle2,
   ChevronRight,
   CircuitBoard,
   CircleGauge,
@@ -10,8 +12,8 @@ import {
   MemoryStick,
   MonitorCog,
   ScanSearch,
+  ShieldQuestion,
   Sparkles,
-  WandSparkles,
   Waypoints,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -19,6 +21,7 @@ import { useI18n } from "../i18n";
 import { formatBytes, formatCount, formatMemory, percent } from "../lib/format";
 import type { Bootstrap, SystemSnapshot, Volume } from "../types";
 import type { ScanWorkspace } from "../hooks/useScanWorkspace";
+import type { SecurityWorkspace } from "../hooks/useSecurityWorkspace";
 import type { PageId } from "../types";
 import { CategorySummary } from "../components/CleanupView";
 import {
@@ -70,11 +73,110 @@ function SpecRow({
   );
 }
 
+function SecurityStrip({
+  security,
+  onNavigate,
+}: {
+  security: SecurityWorkspace;
+  onNavigate: (page: PageId) => void;
+}) {
+  const { t } = useI18n();
+  const status = security.status;
+
+  if (!status) {
+    return (
+      <section className="security-strip tone-neutral">
+        <span className="metric-icon">
+          <ShieldQuestion size={18} />
+        </span>
+        <div className="quick-copy">
+          <strong>
+            {security.error
+              ? t("Security status unavailable", "安全状态读取失败")
+              : t("Reading security status…", "正在读取安全状态…")}
+          </strong>
+        </div>
+        {security.error ? (
+          <Button size="sm" onClick={() => void security.refresh()}>
+            {t("Retry", "重试")}
+          </Button>
+        ) : null}
+      </section>
+    );
+  }
+
+  const scan = status.scan;
+  const findings = status.confirmed + status.suspicious;
+  const incomplete = Boolean(scan && !scan.coverageComplete);
+  const tone =
+    status.confirmed > 0
+      ? "danger"
+      : status.suspicious > 0 || incomplete
+        ? "warning"
+        : scan
+          ? "success"
+          : "neutral";
+  const headline =
+    status.confirmed > 0 && status.suspicious > 0
+      ? t(
+          `${status.confirmed} confirmed and ${status.suspicious} suspicious`,
+          `${status.confirmed} 项已确认、${status.suspicious} 项可疑`,
+        )
+      : status.confirmed > 0
+        ? t(
+            `${status.confirmed} confirmed finding${status.confirmed === 1 ? "" : "s"}`,
+            `${status.confirmed} 项已确认发现`,
+          )
+        : status.suspicious > 0
+          ? t(
+              `${status.suspicious} suspicious item${status.suspicious === 1 ? "" : "s"}`,
+              `${status.suspicious} 项可疑项目`,
+            )
+          : !scan
+            ? t("No security scan yet", "尚未进行安全扫描")
+            : incomplete
+              ? t("Last scan had limited coverage", "上次扫描覆盖范围受限")
+              : t("Last scan found no threats", "上次扫描未发现威胁");
+
+  return (
+    <section className={`security-strip tone-${tone}`}>
+      <span className="metric-icon">
+        {findings > 0 ? (
+          <AlertTriangle size={18} />
+        ) : scan ? (
+          <CheckCircle2 size={18} />
+        ) : (
+          <ShieldQuestion size={18} />
+        )}
+      </span>
+      <div className="quick-copy">
+        <strong>{headline}</strong>
+      </div>
+      <Button
+        variant={findings > 0 ? "danger" : "primary"}
+        size="sm"
+        icon={findings > 0 ? <ArrowRight size={14} /> : <ScanSearch size={14} />}
+        onClick={() => {
+          if (findings > 0) onNavigate("security");
+          else void security.start("quick");
+        }}
+      >
+        {findings > 0
+          ? t("View findings", "查看发现")
+          : scan
+            ? t("Scan again", "重新扫描")
+            : t("Scan for malware", "扫描恶意软件")}
+      </Button>
+    </section>
+  );
+}
+
 export function OverviewPage({
   bootstrap,
   snapshot,
   cleanup,
   purge,
+  security,
   onNavigate,
   onOpenSpaceTab,
 }: {
@@ -82,6 +184,7 @@ export function OverviewPage({
   snapshot: SystemSnapshot | null;
   cleanup: ScanWorkspace;
   purge: ScanWorkspace;
+  security: SecurityWorkspace;
   onNavigate: (page: PageId) => void;
   /** Deep-link into a 空间清理 hub tab (重复文件 / 大文件). */
   onOpenSpaceTab?: (tab: "junk" | "dups" | "big") => void;
@@ -114,14 +217,15 @@ export function OverviewPage({
   const smartScan = () => {
     onNavigate("space");
     if (!scanned && !scanning) {
-      void cleanup.runScan().then(() =>
-        purge.runScan({
+      void cleanup.runScan().then((completed) => {
+        if (!completed) return;
+        return purge.runScan({
           // Empty = engine auto-discovery of project containers.
           roots: [],
           minAgeDays: bootstrap.settings.purgeMinAgeDays || 7,
           force: false,
-        }),
-      );
+        });
+      });
     }
   };
 
@@ -173,33 +277,21 @@ export function OverviewPage({
     <div className="page overview-page">
       <PageHeader
         eyebrow={`${greeting(lang)} · ${bootstrap.osName}`}
-        title={t("Your computer, at its best", "让电脑始终保持在最佳状态")}
+        title={t("Overview", "概览")}
       />
 
       <section className="overview-hero">
         <div className="overview-hero-copy">
-          <div className="hero-kicker">
-            <WandSparkles size={15} />
-            {t("Smart Care", "智能维护")}
-          </div>
           <h2>
             {scanned
-              ? t(
-                  `${formatBytes(found)} found safely`,
-                  `安全发现 ${formatBytes(found)} 可清理空间`,
-                )
-              : t("A lighter, faster machine", "更轻盈，更顺畅")}
+              ? t(`${formatBytes(found)} ready to clean`, `可清理 ${formatBytes(found)}`)
+              : t("Find items to clean", "查找可清理项目")}
           </h2>
           <p>
-            {scanned
-              ? t(
-                  "Review each category before anything is removed. Locked files stay untouched.",
-                  "清理前可逐项检查，锁定文件始终不会被处理。",
-                )
-              : t(
-                  "Squid looks for rebuildable caches, old logs and build leftovers without touching your documents.",
-                  "Squid 会查找可重建的缓存、旧日志与构建残留，不会触碰您的文档。",
-                )}
+            {t(
+              "Scans rebuildable caches, logs and build leftovers. Documents and locked files stay untouched.",
+              "扫描可重建的缓存、日志与构建残留；不会改动你的文档和锁定文件。",
+            )}
           </p>
           <div className="hero-actions">
             <Button
@@ -217,13 +309,13 @@ export function OverviewPage({
               icon={<CircleGauge size={16} />}
               onClick={() => onNavigate("system")}
             >
-              {t("Live system", "实时监控")}
+              {t("Real-time monitor", "实时监控")}
             </Button>
           </div>
           <div className="hero-assurances">
-            <span>{t("Local only", "仅在本地")}</span>
-            <span>{t("Policy checked", "安全策略校验")}</span>
-            <span>{t("Undo available", "支持还原")}</span>
+            <span>{t("Runs locally", "本地运行")}</span>
+            <span>{t("Re-checked before deletion", "删除前复核")}</span>
+            <span>{t("History recorded", "记录到历史记录")}</span>
           </div>
         </div>
 
@@ -268,10 +360,21 @@ export function OverviewPage({
         </div>
       </section>
 
+      {security.scanning ? (
+        <ProgressCard
+          progress={security.progress}
+          title={t("Scanning for malware…", "正在扫描恶意软件…")}
+          compact
+          onCancel={() => void security.cancel()}
+        />
+      ) : (
+        <SecurityStrip security={security} onNavigate={onNavigate} />
+      )}
+
       {scanning ? (
         <ProgressCard
           progress={cleanup.progress ?? purge.progress}
-          title={t("Looking for safe things to clean…", "正在查找可安全清理的项目…")}
+          title={t("Scanning for cleanup items…", "正在查找可清理项目…")}
           onCancel={() => void (cleanup.scanning ? cleanup.cancel() : purge.cancel())}
         />
       ) : null}
@@ -280,10 +383,6 @@ export function OverviewPage({
         <Section
           className="overview-found"
           title={t("What the scan found", "扫描发现")}
-          hint={t(
-            "Uncheck anything you want to keep.",
-            "不想清理的项目可以随时取消勾选。",
-          )}
           actions={
             <Button variant="ghost" size="sm" onClick={() => onNavigate("space")}>
               {t("Open space cleaning", "打开空间清理")}
@@ -405,7 +504,6 @@ export function OverviewPage({
                 </span>
               }
               title={t("Uninstall apps", "卸载应用")}
-              subtitle={t("Remove apps and their leftovers", "连同残留一起彻底移除")}
               trailing={<ChevronRight size={16} />}
               onClick={() => onNavigate("applications")}
             />
@@ -416,7 +514,6 @@ export function OverviewPage({
                 </span>
               }
               title={t("Large files", "大文件")}
-              subtitle={t("See what is taking up space", "查看空间都被什么占用")}
               trailing={<ChevronRight size={16} />}
               onClick={() => onOpenSpaceTab?.("big")}
             />
@@ -427,10 +524,6 @@ export function OverviewPage({
                 </span>
               }
               title={t("Space cleaning", "空间清理")}
-              subtitle={t(
-                "Caches, logs and build artefacts in one scan",
-                "一次扫描清掉缓存、垃圾与构建产物",
-              )}
               trailing={<ChevronRight size={16} />}
               onClick={smartScan}
             />

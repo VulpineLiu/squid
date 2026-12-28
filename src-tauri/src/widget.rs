@@ -3,16 +3,16 @@
 //! the wallpaper and icons but below ordinary app windows, and lives next to
 //! the tray, so it keeps running while the main window is hidden.
 //!
-//! Settings persist in `widget.json` beside `manage.json`; the widget window
-//! and the main window each load this module's commands, and every change is
-//! broadcast on `widget://settings` so both views stay in sync.
+//! Settings persist in `widget.json` beside `manage.json`. The floating
+//! toolbar owns the settings view; changes are broadcast on
+//! `widget://settings` so open views stay in sync.
 
 use serde::{Deserialize, Serialize};
-use squid_core::Settings;
+use squid_core::{Locale, Settings};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{menu::MenuItem, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
 pub const WIDGET_LABEL: &str = "widget";
 
@@ -28,7 +28,9 @@ pub const WIDGET_LABEL: &str = "widget";
 /// by minimising or DWM-cloaking them, and a 1.5 s heartbeat puts any
 /// shell-hidden-but-wanted widget back (unminimise → show uncloaks → re-park
 /// on the desktop layer → one repaint). Ways the app hid the panel itself
-/// (master switch off, all panels off, folded away via hide) are respected.
+/// (master switch off, folded away via hide) are respected. With the master
+/// switch on, the toolbar remains even when every panel is off so settings
+/// stay reachable.
 #[cfg(windows)]
 mod desktop_layer {
     use std::ffi::c_void;
@@ -243,19 +245,16 @@ pub fn spawn_desktop_watch(app: &AppHandle) {
                 continue;
             };
             let prefs = state.current();
-            // A panel the user switched off (master switch, or every panel off —
-            // sync_window hides the empty shell then) is never resurrected; the
-            // watchdog only ever counters the shell's doing.
-            let wanted = prefs.enabled
-                && (prefs.panel_run
-                    || prefs.panel_cpu
-                    || prefs.panel_network
-                    || prefs.panel_disk
-                    || prefs.panel_storage);
+            // The master switch off destroys the window; the watchdog only
+            // counters the shell's doing for an enabled toolbar.
+            let wanted = prefs.enabled;
             if !wanted {
                 continue;
             }
             let Some(window) = app.get_webview_window(WIDGET_LABEL) else {
+                // A rapid disable→enable can race the old window's teardown.
+                // Rebuild once the shell has finished removing it.
+                sync_window(&app, &prefs);
                 continue;
             };
             let Ok(hwnd) = window.hwnd() else { continue };
@@ -363,12 +362,14 @@ impl Default for WidgetPrefs {
 
 pub struct WidgetState {
     prefs: Mutex<WidgetPrefs>,
+    tray_item: Mutex<Option<MenuItem<Wry>>>,
 }
 
 impl Default for WidgetState {
     fn default() -> Self {
         Self {
             prefs: Mutex::new(load_prefs()),
+            tray_item: Mutex::new(None),
         }
     }
 }
@@ -405,8 +406,7 @@ fn load_prefs() -> WidgetPrefs {
     prefs
 }
 
-fn save_prefs(state: &WidgetState) -> Result<(), String> {
-    let prefs = WidgetState::lock(&state.prefs)?.clone();
+fn write_prefs(prefs: &WidgetPrefs) -> Result<(), String> {
     let path = prefs_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -419,10 +419,15 @@ fn save_prefs(state: &WidgetState) -> Result<(), String> {
         } else {
             false
         },
-        ..prefs
+        ..prefs.clone()
     };
     let text = serde_json::to_string_pretty(&stored).map_err(|error| error.to_string())?;
     fs::write(path, text).map_err(|error| error.to_string())
+}
+
+#[cfg(windows)]
+fn save_prefs(state: &WidgetState) -> Result<(), String> {
+    write_prefs(&WidgetState::lock(&state.prefs)?.clone())
 }
 
 /// Where the widget belongs on a monitor rect `(left, top, right, bottom)`
@@ -529,20 +534,19 @@ fn place_window(app: &AppHandle, prefs: &WidgetPrefs) {
     let _ = window.set_position(tauri::PhysicalPosition::new(pos.0, pos.1));
 }
 
-/// Bring the widget window into the state `prefs` describes (create/show/hide).
+/// Bring the widget window into the state `prefs` describes.
 /// The window is deliberately *not* always-on-top: it is parked at the bottom
 /// of the z-order (desktop layer), above wallpaper/icons but under every
 /// ordinary app window, so it can never cover the user's work.
 fn sync_window(app: &AppHandle, prefs: &WidgetPrefs) {
-    if !prefs.enabled
-        || !(prefs.panel_run
-            || prefs.panel_cpu
-            || prefs.panel_network
-            || prefs.panel_disk
-            || prefs.panel_storage)
-    {
+    if !prefs.enabled {
         if let Some(window) = app.get_webview_window(WIDGET_LABEL) {
-            let _ = window.hide();
+            // Disabling must release the WebView2 renderer/GPU tree, not leave
+            // it resident behind a hidden window. Tray re-enable rebuilds it.
+            if let Err(error) = window.destroy() {
+                eprintln!("widget window destroy failed: {error}");
+                let _ = window.hide();
+            }
         }
         return;
     }
@@ -559,7 +563,7 @@ fn sync_window(app: &AppHandle, prefs: &WidgetPrefs) {
         WIDGET_LABEL,
         WebviewUrl::App("index.html?view=widget".into()),
     )
-    .title("Squid 小工具")
+    .title("Squid 悬浮工具栏")
     .inner_size(350.0, 640.0)
     .resizable(false)
     .decorations(false)
@@ -567,6 +571,7 @@ fn sync_window(app: &AppHandle, prefs: &WidgetPrefs) {
     .always_on_top(false)
     .skip_taskbar(true)
     .focused(false)
+    .accept_first_mouse(true)
     .visible(false)
     .shadow(false);
     match builder.build() {
@@ -586,12 +591,54 @@ fn sync_window(app: &AppHandle, prefs: &WidgetPrefs) {
 #[serde(rename_all = "camelCase")]
 pub struct WidgetView {
     prefs: WidgetPrefs,
+    language: String,
 }
 
 #[tauri::command]
 pub fn widget_get(app: AppHandle) -> WidgetView {
+    let (settings, _) = Settings::load();
     WidgetView {
         prefs: app.state::<WidgetState>().current(),
+        language: Locale::detect(&settings).code().into(),
+    }
+}
+
+pub(crate) fn tray_label(app: &AppHandle, locale: Locale) -> &'static str {
+    let enabled = app.state::<WidgetState>().current().enabled;
+    tray_label_for(locale, enabled)
+}
+
+pub(crate) fn register_tray_item(app: &AppHandle, item: MenuItem<Wry>) {
+    let state = app.state::<WidgetState>();
+    if let Ok(mut slot) = WidgetState::lock(&state.tray_item) {
+        *slot = Some(item);
+    };
+}
+
+pub(crate) fn sync_tray_label(app: &AppHandle) {
+    let state = app.state::<WidgetState>();
+    let item = {
+        let Ok(slot) = WidgetState::lock(&state.tray_item) else {
+            return;
+        };
+        slot.clone()
+    };
+    let Some(item) = item else {
+        return;
+    };
+    let (settings, _) = Settings::load();
+    let locale = Locale::detect(&settings);
+    if let Err(error) = item.set_text(tray_label(app, locale)) {
+        eprintln!("widget tray label update failed: {error}");
+    }
+}
+
+fn tray_label_for(locale: Locale, enabled: bool) -> &'static str {
+    match (locale, enabled) {
+        (Locale::En, true) => "Hide floating toolbar",
+        (Locale::En, false) => "Show floating toolbar",
+        (Locale::Zh, true) => "隐藏悬浮工具栏",
+        (Locale::Zh, false) => "显示悬浮工具栏",
     }
 }
 
@@ -623,7 +670,8 @@ pub struct WidgetPatch {
 pub fn widget_set(app: AppHandle, patch: WidgetPatch) -> Result<WidgetPrefs, String> {
     let state = app.state::<WidgetState>();
     let (prefs, corner_changed) = {
-        let mut prefs = WidgetState::lock(&state.prefs)?;
+        let mut current = WidgetState::lock(&state.prefs)?;
+        let mut prefs = current.clone();
         if let Some(value) = patch.enabled {
             prefs.enabled = value;
         }
@@ -670,15 +718,17 @@ pub fn widget_set(app: AppHandle, patch: WidgetPatch) -> Result<WidgetPrefs, Str
         if let Some(value) = patch.position {
             prefs.position = value;
         }
-        (prefs.clone(), corner_changed)
+        write_prefs(&prefs)?;
+        *current = prefs.clone();
+        (prefs, corner_changed)
     };
-    save_prefs(&state)?;
     let keep = patch.keep_position.unwrap_or(false);
     let redock = patch.redock.unwrap_or(false);
     if redock || (!keep && (corner_changed || patch.enabled == Some(true))) {
         place_window(&app, &prefs);
     }
     sync_window(&app, &prefs);
+    sync_tray_label(&app);
     if keep {
         // The drag click raised the window; settle it back onto the desktop
         // layer so it keeps covering nothing but the wallpaper.
@@ -699,8 +749,8 @@ pub fn widget_hide(app: AppHandle) -> Result<(), String> {
     }
 }
 
-/// Create the window at startup when enabled; the main page can also open it
-/// later through widget_set.
+/// Create the window at startup when enabled; the tray can also open it later
+/// through widget_set.
 pub fn spawn_startup(app: &AppHandle) {
     #[cfg(windows)]
     {
@@ -713,7 +763,7 @@ pub fn spawn_startup(app: &AppHandle) {
 }
 
 /// Tray shortcut: flip the master switch and broadcast, same path as the
-/// settings page so every view stays in sync.
+/// floating toolbar so every view stays in sync.
 pub fn toggle_from_tray(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<WidgetState>();
     let target = !state.current().enabled;
@@ -729,7 +779,16 @@ pub fn toggle_from_tray(app: &AppHandle) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{dock_point, WidgetPatch, WidgetPrefs};
+    use super::{dock_point, tray_label_for, WidgetPatch, WidgetPrefs};
+    use squid_core::Locale;
+
+    #[test]
+    fn tray_label_tracks_widget_state_in_both_languages() {
+        assert_eq!(tray_label_for(Locale::En, true), "Hide floating toolbar");
+        assert_eq!(tray_label_for(Locale::En, false), "Show floating toolbar");
+        assert_eq!(tray_label_for(Locale::Zh, true), "隐藏悬浮工具栏");
+        assert_eq!(tray_label_for(Locale::Zh, false), "显示悬浮工具栏");
+    }
 
     #[test]
     fn corner_dock_follows_the_screen_size() {

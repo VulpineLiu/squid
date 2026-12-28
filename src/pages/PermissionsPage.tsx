@@ -163,13 +163,10 @@ export function PermissionsPage({
   if (!view && workspace.scanning) {
     return (
       <div className="page">
-        <PageHeader
-          eyebrow={t("Permissions", "权限管理")}
-          title={t("Scanning startup and shell…", "正在扫描开机启动项与右键菜单…")}
-        />
+        <PageHeader title={t("Startup manager", "启动项管理")} />
         <div className="perm-loading">
           <RefreshCw size={18} className="perm-spin" />
-          <span>{t("One moment…", "请稍候…")}</span>
+          <span>{t("Scanning startup items and shell entries…", "正在扫描启动项与系统扩展…")}</span>
         </div>
       </div>
     );
@@ -178,17 +175,10 @@ export function PermissionsPage({
   if (!view) {
     return (
       <div className="page">
-        <PageHeader
-          eyebrow={t("Permissions", "权限管理")}
-          title={t("Startup, context menus and popups", "开机启动、右键菜单与弹窗拦截")}
-        />
+        <PageHeader title={t("Startup manager", "启动项管理")} />
         <EmptyState
           icon={<ShieldCheck size={30} />}
           title={t("Nothing scanned yet", "还没有扫描结果")}
-          description={t(
-            "Squid will list startup entries, context-menu handlers and live windows.",
-            "Squid 会列出启动项、右键菜单扩展和当前窗口。",
-          )}
           action={
             <Button variant="primary" onClick={() => void workspace.scan()}>
               {t("Scan now", "立即扫描")}
@@ -309,8 +299,7 @@ export function PermissionsPage({
   return (
     <div className="page permissions-page">
       <PageHeader
-        eyebrow={t("Permissions", "权限管理")}
-        title={t("Startup, context menus and popups", "开机启动、右键菜单与弹窗拦截")}
+        title={t("Startup manager", "启动项管理")}
         actions={
           <Button
             variant="secondary"
@@ -324,7 +313,7 @@ export function PermissionsPage({
       />
 
       <Tabs
-        label={t("Permission sections", "权限管理分区")}
+        label={t("Startup management sections", "启动项管理分区")}
         value={workspace.tab}
         onChange={workspace.setTab}
         items={tabs.map((tab) => ({
@@ -341,9 +330,9 @@ export function PermissionsPage({
       {workspace.tab === "startup" ? (
         <Section
           icon={<Power size={16} />}
-          title={t("Startup items", "开机启动项")}
+          title={t("Startup entries", "启动项")}
           hint={t(
-            `${view.startupEnabledCount} of ${view.startupCount} entries start with Windows.`,
+            `${view.startupEnabledCount} of ${view.startupCount} entries are enabled.`,
             `共 ${view.startupCount} 项，其中 ${view.startupEnabledCount} 项已开启。`,
           )}
         >
@@ -409,7 +398,9 @@ export function PermissionsPage({
                   tags={
                     leftovers.length > 0 ? (
                       <Badge tone="danger">
-                        {t(`${leftovers.length} leftover`, `${leftovers.length} 个残留`)}
+                        {leftovers.length === 1
+                          ? t("1 leftover", "1 个残留")
+                          : t(`${leftovers.length} leftovers`, `${leftovers.length} 个残留`)}
                       </Badge>
                     ) : undefined
                   }
@@ -433,8 +424,8 @@ export function PermissionsPage({
                       }}
                     >
                       {items.length > 1
-                        ? t(`${items.length} items`, `共${items.length}项`)
-                        : t("1 item", "共1项")}
+                        ? t(`${items.length} items`, `共 ${items.length} 项`)
+                        : t("1 item", "共 1 项")}
                       <ChevronRight
                         size={13}
                         className={`perm-group-chv ${open ? "is-open" : ""}`}
@@ -444,7 +435,7 @@ export function PermissionsPage({
                       checked={allOn}
                       disabled={workspace.busyId !== null}
                       onChange={(next) => void workspace.toggleStartupGroup(groupIds, next)}
-                      label={`${software} master ${allOn ? "disable" : "enable"}`}
+                      label={`${software} ${allOn ? t("disable all", "全部关闭") : t("enable all", "全部开启")}`}
                     />
                     </span>
                   }
@@ -504,7 +495,7 @@ export function PermissionsPage({
                                 checked={item.enabled}
                                 disabled={workspace.busyId !== null}
                                 onChange={(next) => void workspace.toggleStartup(item.id, next)}
-                                label={`${item.name} ${item.enabled ? "disable" : "enable"}`}
+                                label={`${item.name} ${item.enabled ? t("disable", "关闭") : t("enable", "开启")}`}
                               />
                             </>
                           }
@@ -522,17 +513,24 @@ export function PermissionsPage({
                             disabled={workspace.busyId !== null}
                             onClick={() => setRemovingIds(leftovers.map((item) => item.id))}
                           >
-                            {t(
-                              `Delete ${leftovers.length} leftover(s)`,
-                              `删除 ${leftovers.length} 个残留项`,
-                            )}
+                            {leftovers.length === 1
+                              ? t("Delete 1 leftover", "删除 1 个残留项")
+                              : t(
+                                  `Delete ${leftovers.length} leftovers`,
+                                  `删除 ${leftovers.length} 个残留项`,
+                                )}
                           </Button>
                         }
                       >
-                        {t(
-                          `${leftovers.length} leftover entries in this group — their programs are gone.`,
-                          `该组有 ${leftovers.length} 个残留项：程序已不存在，只剩启动配置。`,
-                        )}
+                        {leftovers.length === 1
+                          ? t(
+                              "1 leftover entry in this group — its program is gone.",
+                              "该组有 1 个残留项：程序已不存在，只剩启动配置。",
+                            )
+                          : t(
+                              `${leftovers.length} leftover entries in this group — their programs are gone.`,
+                              `该组有 ${leftovers.length} 个残留项：程序已不存在，只剩启动配置。`,
+                            )}
                       </Notice>
                     ) : null}
                   </div>
@@ -555,10 +553,17 @@ export function PermissionsPage({
         tone="danger"
         icon={<Trash2 size={24} />}
         title={t("Delete startup entries?", "删除启动项？")}
-        message={t(
-          `Squid removes only the autostart registration (${removingIds?.length ?? 0} item(s)); no program files are touched.`,
-          `Squid 只删除启动配置（共 ${removingIds?.length ?? 0} 项），不会动任何程序文件。`,
-        )}
+        message={
+          (removingIds?.length ?? 0) === 1
+            ? t(
+                "Squid removes only the autostart registration (1 item); no program files are touched.",
+                "Squid 只删除启动配置（共 1 项），不会动任何程序文件。",
+              )
+            : t(
+                `Squid removes only the autostart registrations (${removingIds?.length ?? 0} items); no program files are touched.`,
+                `Squid 只删除启动配置（共 ${removingIds?.length ?? 0} 项），不会动任何程序文件。`,
+              )
+        }
         note={t(
           "Registry values are deleted; Startup-folder shortcuts are removed; tasks are unscheduled; leftover services are set to disabled.",
           "注册表值将被删除；启动文件夹的快捷方式会被移除；计划任务会被注销；残留服务会改为禁用。",
@@ -579,8 +584,8 @@ export function PermissionsPage({
           icon={<LayoutGrid size={16} />}
           title={t("Context menu handlers", "右键菜单扩展")}
           hint={t(
-            "Unregistered handlers disappear immediately; Squid keeps a restore recipe for each.",
-            "取消注册后右键菜单立即消失；Squid 为每一项保留恢复配方。",
+            "Changes apply immediately and can be restored later.",
+            "更改会立即生效，之后可以恢复。",
           )}
         >
           <Toolbar>
@@ -643,11 +648,8 @@ export function PermissionsPage({
                       }}
                     >
                       {items.length > 1
-                        ? t(
-                            `${items.length} places`,
-                            `共${items.length}个菜单位置`,
-                          )
-                        : t("1 place", "1个菜单位置")}
+                        ? t(`${items.length} entries`, `共 ${items.length} 项`)
+                        : t("1 entry", "共 1 项")}
                       <ChevronRight
                         size={13}
                         className={`perm-group-chv ${open ? "is-open" : ""}`}
@@ -663,7 +665,7 @@ export function PermissionsPage({
                           }
                         }
                       }}
-                      label={`${software} master ${allOn ? "disable" : "enable"}`}
+                      label={`${software} ${allOn ? t("disable all", "全部关闭") : t("enable all", "全部开启")}`}
                     />
                     </span>
                   }
@@ -696,7 +698,7 @@ export function PermissionsPage({
                             checked={entry.registered}
                             disabled={workspace.busyId !== null}
                             onChange={(next) => void workspace.toggleExtension(entry.id, next)}
-                            label={`${entry.name} ${entry.registered ? "remove" : "restore"}`}
+                            label={`${entry.name} ${entry.registered ? t("remove", "移除") : t("restore", "恢复")}`}
                           />
                         }
                       />
@@ -716,12 +718,12 @@ export function PermissionsPage({
         <Section
           className="perm-advanced"
           icon={<ShieldCheck size={16} />}
-          title={t("Advanced startup", "进阶启动项")}
+          title={t("Startup hooks", "启动挂钩")}
         >
           <Notice tone="warning" icon={<AlertTriangle size={13} />}>
             {t(
-              "Advanced rows can break boot or logon if changed carelessly — Squid only displays them here, every change records its original value, and nothing is auto-disabled.",
-              "进阶区的项目改错了可能影响系统行为——默认只展示不勾选，每一项带数字签名与位置说明；改动会原样记录，可逐项恢复。",
+              "Changing these entries can affect startup or sign-in. Some need administrator rights; original values can be restored.",
+              "修改这些项目可能影响启动或登录，部分更改需要管理员权限；原值可随时恢复。",
             )}
           </Notice>
           {workspace.advancedScanning && !workspace.advanced ? (
@@ -738,8 +740,8 @@ export function PermissionsPage({
           {workspace.advanced && workspace.advanced.entries.length === 0 ? (
             <p className="row-empty">
               {t(
-                "No third-party Winlogon hooks, AppInit DLLs, IFEO debuggers or BHOs found — the machine is clean.",
-                "没有发现第三方 Winlogon 挂钩、AppInit DLL、IFEO 调试器或 BHO——系统很干净。",
+                "No third-party Winlogon hooks, AppInit DLLs, IFEO debuggers or BHOs found.",
+                "未发现第三方 Winlogon 挂钩、AppInit DLL、IFEO 调试器或 BHO。",
               )}
             </p>
           ) : null}
@@ -750,14 +752,18 @@ export function PermissionsPage({
                 const titles: Record<string, [string, string]> = {
                   winlogon: ["Winlogon hooks", "Winlogon 与登录链"],
                   appinit: ["AppInit DLL injection", "AppInit_DLLs 全局注入"],
-                  ifeo: ["IFEO debuggers (can hijack any program)", "IFEO 调试器（可劫持任意程序启动）"],
+                  ifeo: ["IFEO debuggers", "IFEO 调试器"],
                   bho: ["Browser helper objects", "浏览器加载项 BHO"],
                 };
                 return (
                   <div key={kind}>
                     <Subhead
                       title={t(titles[kind][0], titles[kind][1])}
-                      hint={t(`${rows.length} item(s)`, `发现 ${rows.length} 项`)}
+                      hint={
+                        rows.length === 1
+                          ? t("1 item", "发现 1 项")
+                          : t(`${rows.length} items`, `发现 ${rows.length} 项`)
+                      }
                     />
                     <div className="row-list">
                       {rows.map((entry) => (
@@ -780,7 +786,7 @@ export function PermissionsPage({
                               {entry.signature === "microsoft"
                                 ? t("Microsoft signed", "微软签名")
                                 : entry.signature === "vendor"
-                                  ? t("Signed by", "已知厂商")
+                                  ? t("Known vendor", "已知厂商")
                                   : entry.signature === "unsigned"
                                     ? t("Not signed", "无数字签名")
                                     : entry.signature === "invalid"
@@ -814,10 +820,6 @@ export function PermissionsPage({
             <div>
               <Subhead
                 title={t("Automatic services", "服务（自动启动）")}
-                hint={t(
-                  "Services set to start automatically — toggling uses the same rights as Task Manager.",
-                  "设置为自动启动的服务；开关与任务管理器同一套权限。",
-                )}
               />
               <div className="row-list">
                 {workspace.advanced.extras.map((entry) => (
@@ -848,7 +850,7 @@ export function PermissionsPage({
         <>
           <Section
             icon={<BellRing size={16} />}
-            title={t("Popup blocker", "弹窗拦截")}
+            title={t("Blocker status", "拦截状态")}
             hint={t(
               `Blocked ${workspace.closedTotal} popup windows since install.`,
               `累计拦截 ${workspace.closedTotal} 次弹窗。`,
@@ -871,10 +873,7 @@ export function PermissionsPage({
           <Section
             icon={<ShieldCheck size={16} />}
             title={t("Rules", "拦截规则")}
-            hint={t(
-              "Each rule closes windows from one program whose title contains the text.",
-              "每条规则会关闭指定程序中标题包含该文字的窗口。",
-            )}
+            hint={t("Rules match window titles.", "规则按窗口标题匹配。")}
           >
             <div className="row-list">
               {view.rules.map((rule, index) => (
@@ -893,7 +892,7 @@ export function PermissionsPage({
                       <Toggle
                         checked={rule.enabled}
                         onChange={(next) => void workspace.toggleRule(index, next)}
-                        label={`${rule.title} ${rule.enabled ? "disable" : "enable"}`}
+                        label={`${rule.title} ${rule.enabled ? t("disable", "关闭") : t("enable", "开启")}`}
                       />
                       <IconButton
                         label={t("Remove rule", "删除规则")}
@@ -908,8 +907,8 @@ export function PermissionsPage({
               {view.rules.length === 0 ? (
                 <p className="row-empty">
                   {t(
-                    "No rules yet — pick a window below.",
-                    "还没有规则，先从下面的当前窗口里“拦截”一个。",
+                    "No rules yet. Create one from a window below.",
+                    "还没有规则，可从下方窗口创建。",
                   )}
                 </p>
               ) : null}
@@ -919,10 +918,6 @@ export function PermissionsPage({
           <Section
             icon={<LayoutGrid size={16} />}
             title={t("Current windows", "当前窗口")}
-            hint={t(
-              "Refresh, then block a noisy window or close it once.",
-              "刷新后可直接拦截某个烦人的窗口，或只关闭这一次。",
-            )}
             actions={
                 <Button
                   variant="ghost"

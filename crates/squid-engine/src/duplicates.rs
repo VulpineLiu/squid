@@ -25,7 +25,7 @@ use crate::assets;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use squid_core::progress::{CancelToken, Event, Progress};
-use squid_core::{Bytes, Category, CleanupItem, ItemKind};
+use squid_core::{Bytes, Category, CleanupItem, ItemKind, SquidError};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
@@ -151,25 +151,32 @@ fn mtime_ms(meta: &std::fs::Metadata) -> u64 {
 
 /// Read SAMPLE bytes at each of three offsets and hash the concatenation.
 /// Tiny files (size < 3·SAMPLE) simply overlap — same answer, still cheap.
-fn sample_digest(file: &mut File, size: u64) -> std::io::Result<String> {
+fn sample_digest(file: &mut File, size: u64, cancel: &CancelToken) -> squid_core::Result<String> {
     let mut hasher = Sha256::new();
     let window = SAMPLE.min(size as usize);
     let third = ((size as i64) - window as i64).max(0) / 2;
     for offset in [0i64, third, ((size as i64) - window as i64).max(0)] {
         use std::io::Seek;
-        file.seek(std::io::SeekFrom::Start(offset as u64))?;
+        cancel.check()?;
+        file.seek(std::io::SeekFrom::Start(offset as u64))
+            .map_err(|error| SquidError::Other(error.to_string()))?;
         let mut buf = vec![0u8; window];
-        file.read_exact(&mut buf)?;
+        file.read_exact(&mut buf)
+            .map_err(|error| SquidError::Other(error.to_string()))?;
+        cancel.check()?;
         hasher.update(&buf);
     }
     Ok(hex(&hasher.finalize()))
 }
 
-fn full_digest(file: &mut File) -> std::io::Result<String> {
+fn full_digest(file: &mut File, cancel: &CancelToken) -> squid_core::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     loop {
-        let read = file.read(&mut buf)?;
+        cancel.check()?;
+        let read = file
+            .read(&mut buf)
+            .map_err(|error| SquidError::Other(error.to_string()))?;
         if read == 0 {
             break;
         }
@@ -362,8 +369,9 @@ pub fn scan(
             };
             let digest = match hash_cache.lookup(&key, candidate.size, candidate.mtime_ms) {
                 Some((sample, _full)) => sample.to_string(),
-                None => match sample_digest(&mut file, candidate.size) {
+                None => match sample_digest(&mut file, candidate.size, cancel) {
                     Ok(digest) => digest,
+                    Err(SquidError::Cancelled) => return Err(SquidError::Cancelled),
                     Err(_) => continue,
                 },
             };
@@ -412,11 +420,12 @@ pub fn scan(
                     // The sample matched; if the cache was cold this file was
                     // just read for the sample, so re-opening it is the price
                     // of a stateless cache layout.
-                    match full_digest(&mut file) {
+                    match full_digest(&mut file, cancel) {
                         Ok(digest) => {
                             hash_cache.put(key.clone(), size, candidate.mtime_ms, &sample, &digest);
                             digest
                         }
+                        Err(SquidError::Cancelled) => return Err(SquidError::Cancelled),
                         Err(_) => continue,
                     }
                 }

@@ -7,9 +7,9 @@
 //! stopped finding.
 //!
 //! Clicking a notification navigates rather than acting: nothing is quarantined
-//! on the strength of a click. The frontend registers the plugin's `onAction` and
-//! calls back into [`open_target`], because closing the window only hides it and
-//! a webview that is not there cannot bring itself back.
+//! on the strength of a click. The backend owns the plugin's `onAction` listener
+//! and calls [`open_target`], because the main WebView can be destroyed while
+//! Squid waits in the tray.
 
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
@@ -27,6 +27,17 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) {
         // the log a person sends us when "squid never told me".
         eprintln!("notification could not be shown: {error}");
     }
+}
+
+/// Register the click handler in the backend so it survives the main WebView
+/// being destroyed while Squid waits in the tray.
+pub fn register_actions(app: &AppHandle) {
+    let notification = app.clone();
+    let target = app.clone();
+    let _ = notification.notification().on_action(move |_| {
+        let runner = target.clone();
+        let _ = target.run_on_main_thread(move || open_target(&runner));
+    });
 }
 
 /// Where a notification click leads: the findings, and nothing else. Findings are

@@ -179,7 +179,9 @@ pub fn scan(
     progress: &Progress,
     cancel: &CancelToken,
 ) -> squid_core::Result<ScanReport> {
+    cancel.check()?;
     let roots = resolve_roots(engine, options);
+    cancel.check()?;
     if roots.is_empty() {
         progress.warning(
             "no purge roots exist yet — add some with `squid whitelist`-style config or pass paths",
@@ -220,9 +222,7 @@ pub fn scan(
     let mut report = ScanReport::default();
     let mut git_cache: Vec<(PathBuf, GitState)> = Vec::new();
     for (index, candidate) in candidates.iter().enumerate() {
-        if cancel.is_cancelled() {
-            return Err(squid_core::SquidError::Cancelled);
-        }
+        cancel.check()?;
         progress.tick(
             index as u64 + 1,
             Some(candidates.len() as u64),
@@ -245,6 +245,7 @@ pub fn scan(
                     state
                 }
             };
+            cancel.check()?;
             match state {
                 GitState::Tracked => {
                     item.evidence.push("git:tracked".into());
@@ -306,11 +307,11 @@ pub fn scan(
                 .locked(LockReason::NotOwned)
                 .with_note("owned by another user");
         }
-        collect_evidence(&mut item, &evidence_project, evidence_age);
+        collect_evidence(&mut item, &evidence_project, evidence_age, cancel)?;
         report.items.push(item);
     }
 
-    measure(&mut report, progress, cancel);
+    measure(&mut report, progress, cancel)?;
     report.items.sort_by(|a, b| {
         b.on_disk()
             .cmp(&a.on_disk())
@@ -334,7 +335,12 @@ pub fn scan(
 /// install record inside the artefact proves nobody hand-edited it since —
 /// any file newer than the record smells like patched code, so we count it.
 /// Returns machine tokens for the UI detail panel; empty = not a node tree.
-fn node_evidence(project: &Path, artifact: &Path) -> Vec<String> {
+fn node_evidence(
+    project: &Path,
+    artifact: &Path,
+    cancel: &CancelToken,
+) -> squid_core::Result<Vec<String>> {
+    cancel.check()?;
     const LOCKS: [(&str, &str); 3] = [
         ("package-lock.json", ".package-lock.json"),
         ("pnpm-lock.yaml", ".modules.yaml"),
@@ -342,17 +348,17 @@ fn node_evidence(project: &Path, artifact: &Path) -> Vec<String> {
     ];
     let mut out = Vec::new();
     let Some((lock, record)) = LOCKS.iter().find(|(lock, _)| project.join(lock).is_file()) else {
-        return out;
+        return Ok(out);
     };
     out.push(format!("lock:{lock}"));
     let record_path = artifact.join(record);
     let Ok(meta) = std::fs::metadata(&record_path) else {
         out.push("record-missing".into());
-        return out;
+        return Ok(out);
     };
     out.push(format!("record:{record}"));
     let Ok(stamp) = meta.modified() else {
-        return out;
+        return Ok(out);
     };
     let mut modified = 0u32;
     let mut seen = 0u32;
@@ -362,6 +368,7 @@ fn node_evidence(project: &Path, artifact: &Path) -> Vec<String> {
         .into_iter()
         .filter_map(Result::ok)
     {
+        cancel.check()?;
         if !entry.file_type().is_file() {
             continue;
         }
@@ -382,11 +389,17 @@ fn node_evidence(project: &Path, artifact: &Path) -> Vec<String> {
         }
     }
     out.push(format!("modified:{modified}"));
-    out
+    Ok(out)
 }
 
 /// Collect the evidence tokens for one candidate after its checks ran.
-fn collect_evidence(item: &mut CleanupItem, project: &Path, age: Option<f64>) {
+fn collect_evidence(
+    item: &mut CleanupItem,
+    project: &Path,
+    age: Option<f64>,
+    cancel: &CancelToken,
+) -> squid_core::Result<()> {
+    cancel.check()?;
     if let Some(age) = age {
         item.evidence.push(format!("age:{}", age.floor() as u64));
     }
@@ -396,8 +409,10 @@ fn collect_evidence(item: &mut CleanupItem, project: &Path, age: Option<f64>) {
         .map(|name| name.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     if name == "node_modules" {
-        item.evidence.extend(node_evidence(project, &item.path));
+        item.evidence
+            .extend(node_evidence(project, &item.path, cancel)?);
     }
+    Ok(())
 }
 
 fn item_for(candidate: &Candidate) -> CleanupItem {
@@ -551,9 +566,7 @@ fn walk(
 ) -> squid_core::Result<()> {
     let mut stack: Vec<(PathBuf, usize, bool)> = vec![(root.to_path_buf(), 0, false)];
     while let Some((dir, depth, in_project)) = stack.pop() {
-        if cancel.is_cancelled() {
-            return Err(squid_core::SquidError::Cancelled);
-        }
+        cancel.check()?;
         if *visited >= MAX_DIRS {
             progress.warning(format!(
                 "stopped after {} folders — narrow the search with explicit paths",
@@ -571,6 +584,7 @@ fn walk(
         let mut dirs: Vec<String> = Vec::new();
         let mut is_project = false;
         for entry in entries.flatten() {
+            cancel.check()?;
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_dir = entry
                 .file_type()
@@ -583,6 +597,7 @@ fn walk(
             }
         }
         for name in dirs {
+            cancel.check()?;
             if ALWAYS.iter().any(|known| known.owns(&name)) {
                 out.push(Candidate {
                     path: dir.join(&name),
@@ -733,14 +748,19 @@ fn run_git_raw(project: &Path, args: &[&str]) -> Option<String> {
     }
 }
 
-fn measure(report: &mut ScanReport, progress: &Progress, cancel: &CancelToken) {
+fn measure(
+    report: &mut ScanReport,
+    progress: &Progress,
+    cancel: &CancelToken,
+) -> squid_core::Result<()> {
+    cancel.check()?;
     let targets: Vec<(PathBuf, ItemKind)> = report
         .items
         .iter()
         .map(|item| (item.path.clone(), item.kind))
         .collect();
     if targets.is_empty() {
-        return;
+        return Ok(());
     }
     progress.phase("measure", "measuring artefacts");
     let meter = std::sync::Mutex::new((0u64, 0u64, std::time::Instant::now()));
@@ -771,7 +791,12 @@ fn measure(report: &mut ScanReport, progress: &Progress, cancel: &CancelToken) {
             Some(targets.len() as u64),
             targets.get(index).map(|(path, _)| path.clone()),
         );
-    });
+    })?;
+    if sizes.len() != report.items.len() {
+        return Err(squid_core::SquidError::Other(
+            "measurement returned an unexpected number of results".into(),
+        ));
+    }
     for (item, info) in report.items.iter_mut().zip(sizes) {
         item.size = info.logical;
         item.allocated = info.allocated;
@@ -792,6 +817,7 @@ fn measure(report: &mut ScanReport, progress: &Progress, cancel: &CancelToken) {
             });
         }
     }
+    Ok(())
 }
 
 /// APFS local snapshots: they can pin tens of gigabytes. Reported, never
@@ -1010,5 +1036,45 @@ mod tests {
         assert!(ALWAYS.iter().any(|known| known.owns("node_modules")));
         assert!(AMBIGUOUS.iter().any(|known| known.owns("build")));
         assert!(!ALWAYS.iter().any(|known| known.owns("build")));
+    }
+
+    #[test]
+    fn cancellation_propagates_from_walk_and_measurement() {
+        let Some(root) = sandbox() else { return };
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let progress = Progress::new();
+
+        let mut candidates = Vec::new();
+        let mut visited = 0usize;
+        let walk_error = walk(&root, 6, &mut candidates, &mut visited, &progress, &cancel)
+            .expect_err("a cancelled walk must stop immediately");
+        assert!(matches!(walk_error, squid_core::SquidError::Cancelled));
+
+        let mut report = ScanReport {
+            items: vec![CleanupItem::new(
+                root.join("demo/node_modules"),
+                ItemKind::Path,
+                Category::ProjectArtifacts,
+                "node_modules",
+            )],
+            ..ScanReport::default()
+        };
+        let measure_error = measure(&mut report, &progress, &cancel)
+            .expect_err("cancelled measurement must not return partial sizes");
+        assert!(matches!(measure_error, squid_core::SquidError::Cancelled));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cancelled_scan_returns_cancelled_before_walking() {
+        let engine = Engine::new();
+        let progress = Progress::new();
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let error = scan(&engine, &PurgeOptions::default(), &progress, &cancel)
+            .expect_err("a cancelled purge scan must not return a partial report");
+        assert!(matches!(error, squid_core::SquidError::Cancelled));
+        assert!(progress.drain().is_empty());
     }
 }

@@ -10,7 +10,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, subscribeJobProgress } from "../lib/api";
 import { useI18n } from "../i18n";
-import { messageFrom } from "../lib/format";
+import { isCancelled, messageFrom } from "../lib/format";
 import {
   Badge,
   Button,
@@ -52,8 +52,16 @@ export function MaintenancePage({
   const job = useRef<string | null>(null);
 
   useEffect(() => {
-    if (embedded && onBadge) onBadge(tasks.length > 0 ? `${tasks.length} 项` : null);
-  }, [embedded, onBadge, tasks.length]);
+    if (embedded && onBadge) {
+      onBadge(
+        tasks.length > 0
+          ? tasks.length === 1
+            ? t("1 task", "1 项")
+            : t(`${tasks.length} tasks`, `${tasks.length} 项`)
+          : null,
+      );
+    }
+  }, [embedded, onBadge, t, tasks.length]);
 
   useEffect(() => {
     let alive = true;
@@ -101,7 +109,7 @@ export function MaintenancePage({
           );
         }
       } catch (reason) {
-        setError(messageFrom(reason));
+        if (!isCancelled(reason)) setError(messageFrom(reason));
       } finally {
         stop();
         setRunning(null);
@@ -123,12 +131,12 @@ export function MaintenancePage({
 
       <Notice icon={<ShieldCheck size={15} />}>
         {t(
-          "All repairs below touch only system caches / services / indexes — never your documents.",
-          "以下修复只影响系统缓存 / 服务 / 索引，不碰你的文档。",
+          "Repairs affect only system caches, services and indexes — never your documents.",
+          "修复只影响系统缓存、服务和索引，不会改动你的文档。",
         )}
       </Notice>
 
-      <Section title={t("Repairs", "修复项目")}>
+      <Section title={t("Tasks", "修复任务")}>
         <div className="row-list">
           {tasks.map((task) => {
             const [chipTone, chipZh, chipEn] = RISK_CHIP[task.risk];

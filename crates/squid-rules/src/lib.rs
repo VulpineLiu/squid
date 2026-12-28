@@ -21,6 +21,7 @@
 use globset::{Glob, GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
 use squid_core::paths;
+use squid_core::progress::CancelToken;
 use squid_core::settings::Settings;
 use squid_core::Category;
 use std::collections::HashMap;
@@ -421,12 +422,37 @@ pub fn anchor_for(pattern: &str) -> Option<PathBuf> {
 /// Expansion walks the filesystem component by component, so a wildcard can
 /// only ever enumerate directories that really exist below the anchor.
 pub fn expand_pattern(pattern: &str) -> Vec<Match> {
+    expand_pattern_inner(pattern, None).unwrap_or_default()
+}
+
+/// Cancellable variant of [`expand_pattern`] for long-running scans.
+pub fn expand_pattern_cancellable(
+    pattern: &str,
+    cancel: &CancelToken,
+) -> squid_core::Result<Vec<Match>> {
+    expand_pattern_inner(pattern, Some(cancel))
+}
+
+fn check_cancel(cancel: Option<&CancelToken>) -> squid_core::Result<()> {
+    if let Some(cancel) = cancel {
+        cancel.check()?;
+    }
+    Ok(())
+}
+
+fn expand_pattern_inner(
+    pattern: &str,
+    cancel: Option<&CancelToken>,
+) -> squid_core::Result<Vec<Match>> {
+    check_cancel(cancel)?;
     let Some(anchor) = anchor_for(pattern) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
+    check_cancel(cancel)?;
     let Some(resolved) = resolve_variables(pattern) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
+    check_cancel(cancel)?;
     let resolved = resolved.trim_end_matches('/');
     let components: Vec<String> = Path::new(resolved)
         .components()
@@ -440,7 +466,7 @@ pub fn expand_pattern(pattern: &str) -> Vec<Match> {
     let mut frontier: Vec<PathBuf> = if anchor.exists() {
         vec![anchor.clone()]
     } else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
 
     let Some(glob_at) = components.iter().position(|component| has_glob(component)) else {
@@ -449,22 +475,25 @@ pub fn expand_pattern(pattern: &str) -> Vec<Match> {
         // frontier would still hold that parent — returning it here would turn
         // "~/.cargo/.package-cache" into "delete all of ~/.cargo".
         let literal = PathBuf::from(resolved);
-        return match literal.symlink_metadata() {
+        check_cancel(cancel)?;
+        return Ok(match literal.symlink_metadata() {
             Ok(_) => vec![Match {
                 path: literal,
                 anchor,
             }],
             Err(_) => Vec::new(),
-        };
+        });
     };
     let mut cursor = glob_at;
 
     while cursor < components.len() {
+        check_cancel(cancel)?;
         let component = components[cursor].as_str();
         if component == "**" {
             let mut next = Vec::new();
             for dir in &frontier {
-                next.extend(descendants(dir, 6));
+                check_cancel(cancel)?;
+                next.extend(descendants(dir, 6, cancel)?);
             }
             next.sort();
             next.dedup();
@@ -476,14 +505,16 @@ pub fn expand_pattern(pattern: &str) -> Vec<Match> {
             continue;
         }
         let Some(matcher) = glob_matcher(component) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let mut next = Vec::new();
         for dir in &frontier {
+            check_cancel(cancel)?;
             let Ok(entries) = std::fs::read_dir(dir) else {
                 continue;
             };
             for entry in entries.flatten() {
+                check_cancel(cancel)?;
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if !matcher.is_match(&name) {
                     continue;
@@ -504,33 +535,43 @@ pub fn expand_pattern(pattern: &str) -> Vec<Match> {
         }
     }
 
-    frontier.retain(|path| path.symlink_metadata().is_ok());
-    frontier
-        .into_iter()
-        .map(|path| Match {
-            path,
-            anchor: anchor.clone(),
-        })
-        .collect()
+    check_cancel(cancel)?;
+    let mut matches = Vec::with_capacity(frontier.len());
+    for path in frontier {
+        check_cancel(cancel)?;
+        if path.symlink_metadata().is_ok() {
+            matches.push(Match {
+                path,
+                anchor: anchor.clone(),
+            });
+        }
+    }
+    Ok(matches)
 }
 
-fn descendants(dir: &Path, max_depth: usize) -> Vec<PathBuf> {
+fn descendants(
+    dir: &Path,
+    max_depth: usize,
+    cancel: Option<&CancelToken>,
+) -> squid_core::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     if max_depth == 0 {
-        return out;
+        return Ok(out);
     }
+    check_cancel(cancel)?;
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return out;
+        return Ok(out);
     };
     for entry in entries.flatten() {
+        check_cancel(cancel)?;
         let path = entry.path();
         let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
         out.push(path.clone());
         if is_dir {
-            out.extend(descendants(&path, max_depth - 1));
+            out.extend(descendants(&path, max_depth - 1, cancel)?);
         }
     }
-    out
+    Ok(out)
 }
 
 /// Compiled `protect` list of one rule.
@@ -630,9 +671,21 @@ impl PreparedRule {
 
     /// Every existing path this rule claims, minus protected ones.
     pub fn matches(&self) -> Vec<Match> {
+        self.matches_inner(None).unwrap_or_default()
+    }
+
+    /// Cancellable variant of [`PreparedRule::matches`].
+    pub fn matches_cancellable(&self, cancel: &CancelToken) -> squid_core::Result<Vec<Match>> {
+        self.matches_inner(Some(cancel))
+    }
+
+    fn matches_inner(&self, cancel: Option<&CancelToken>) -> squid_core::Result<Vec<Match>> {
+        check_cancel(cancel)?;
         let mut out: Vec<Match> = Vec::new();
         for pattern in &self.rule.patterns {
-            for matched in expand_pattern(pattern) {
+            check_cancel(cancel)?;
+            for matched in expand_pattern_inner(pattern, cancel)? {
+                check_cancel(cancel)?;
                 if self.is_protected(&matched.path, &matched.anchor) {
                     continue;
                 }
@@ -641,7 +694,7 @@ impl PreparedRule {
                 }
             }
         }
-        out
+        Ok(out)
     }
 }
 
@@ -670,6 +723,8 @@ const EMBEDDED_WINDOWS: &str = include_str!("../rules/windows.toml");
 
 #[cfg(test)]
 mod tests {
+    use squid_core::SquidError;
+
     #[test]
     fn wildcard_free_patterns_match_the_file_not_the_parent() {
         let root = std::env::temp_dir().join(format!(
@@ -906,6 +961,47 @@ mod tests {
         assert!(prepared.is_protected(&anchor.join("Homebrew/Downloads/x"), &anchor));
         assert!(prepared.is_protected(&anchor.join("com.apple.iconservices"), &anchor));
         assert!(!prepared.is_protected(&anchor.join("Slack/cache"), &anchor));
+    }
+
+    #[test]
+    fn cancellation_stops_pattern_expansion_and_rule_matching() {
+        let Some(root) = temp_dir("cancel") else {
+            return;
+        };
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        let pattern = format!("{}/**", root.display());
+        let rule = Rule {
+            id: "cancel".into(),
+            category: Category::AppCaches,
+            title: String::new(),
+            patterns: vec![pattern.clone()],
+            mode: RuleMode::Path,
+            os: vec![],
+            protect: vec![],
+            min_age_days: 0,
+            select_by_default: true,
+            needs_admin: false,
+            skip_if_running: vec![],
+            risky: false,
+            note: None,
+        };
+        let prepared = PreparedRule::new(rule);
+        let live = CancelToken::new();
+        assert_eq!(
+            prepared.matches_cancellable(&live).unwrap(),
+            prepared.matches()
+        );
+
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let expand_error = expand_pattern_cancellable(&pattern, &cancel)
+            .expect_err("cancelled pattern expansion must not return partial matches");
+        assert!(matches!(expand_error, SquidError::Cancelled));
+        let match_error = prepared
+            .matches_cancellable(&cancel)
+            .expect_err("cancelled rule matching must propagate cancellation");
+        assert!(matches!(match_error, SquidError::Cancelled));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

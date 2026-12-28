@@ -129,7 +129,10 @@ const SPECS: &[PrivacySpec] = &[
 ];
 
 /// Catalog for the UI: id + copy + estimated size, current lock state.
-pub fn collect(engine: &crate::Engine, cancel: &CancelToken) -> Vec<CleanupItem> {
+pub fn collect(
+    engine: &crate::Engine,
+    cancel: &CancelToken,
+) -> squid_core::Result<Vec<CleanupItem>> {
     let home = squid_core::paths::home_dir();
     let running: Vec<String> = engine
         .platform()
@@ -144,28 +147,16 @@ pub fn collect(engine: &crate::Engine, cancel: &CancelToken) -> Vec<CleanupItem>
         .collect();
     let mut out = Vec::new();
     for spec in SPECS {
-        if cancel.is_cancelled() {
-            return out;
-        }
+        cancel.check()?;
         let blocked = !spec.process.is_empty() && running.iter().any(|p| p == spec.process);
         for (tail, kind) in spec.parts {
             let path = home.join(tail);
             if !path.exists() {
                 continue;
             }
-            let bytes = if path.is_dir() {
-                walkdir::WalkDir::new(&path)
-                    .max_depth(4)
-                    .into_iter()
-                    .filter_entry(|e| !e.file_type().is_symlink())
-                    .flatten()
-                    .filter(|e| e.file_type().is_file())
-                    .filter_map(|e| e.metadata().ok())
-                    .map(|m| m.len())
-                    .sum()
-            } else {
-                std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)
-            };
+            let info = squid_core::fs::measure_cancellable(&path, *kind, cancel)
+                .ok_or(squid_core::SquidError::Cancelled)?;
+            let bytes = info.logical.as_u64();
             let mut item = CleanupItem::new(path.clone(), *kind, Category::Privacy, spec.label_zh)
                 .with_rule(spec.id)
                 .with_anchors(std::iter::once(home.clone()))
@@ -182,7 +173,7 @@ pub fn collect(engine: &crate::Engine, cancel: &CancelToken) -> Vec<CleanupItem>
             out.push(item);
         }
     }
-    out
+    Ok(out)
 }
 
 /// Expand a spec id back into the concrete paths it wipes. The delete layer

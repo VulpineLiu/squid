@@ -6,6 +6,7 @@ import {
   LockKeyhole,
   Power,
   RefreshCw,
+  ScanSearch,
   ShieldCheck,
   X,
 } from "lucide-react";
@@ -93,7 +94,7 @@ export function SetupPanel({
         ? t("Needs you", "需要你处理")
         : t("Not confirmed", "未确认");
   const detail = checking
-    ? t("Reading this Mac's privacy state…", "正在读取这台 Mac 的隐私权限状态…")
+    ? t("Reading privacy permission status…", "正在读取隐私权限状态…")
     : state === "granted"
       ? t(
           "Squid can include protected app caches and leftovers in its scans.",
@@ -142,6 +143,11 @@ export function SetupPanel({
     }
   };
 
+  const startScan = () => {
+    onDone();
+    if (!security.scanning) void security.start("quick");
+  };
+
   return (
     <div
       className="setup-scrim"
@@ -155,7 +161,6 @@ export function SetupPanel({
             <ShieldCheck size={22} />
           </span>
           <div>
-            <div className="setup-eyebrow">NEX · SQUID</div>
             <h2 id="setup-title">{t("Security readiness", "安全准备")}</h2>
             <p>
               {t(
@@ -212,7 +217,7 @@ export function SetupPanel({
                   void api.openFullDiskAccessSettings().catch(() => undefined)
                 }
               >
-                {t("Open Settings", "打开系统设置")}
+                {t("Open System Settings", "打开系统设置")}
               </Button>
             ) : null
           }
@@ -248,7 +253,7 @@ export function SetupPanel({
 
         <SetupRow
           icon={<Power size={18} />}
-          title={t("Start at login", "登录时启动")}
+          title={t("Launch Squid at login", "登录时启动 Squid")}
           optional
           state={{
             tone: autostart ? "ok" : "problem",
@@ -331,10 +336,19 @@ export function SetupPanel({
             </Button>
             <Button
               variant="primary"
-              onClick={onDone}
-              icon={checking ? <LoaderCircle size={14} className="spin" /> : <Check size={14} />}
+              onClick={startScan}
+              disabled={security.scanning}
+              icon={
+                security.scanning ? (
+                  <LoaderCircle size={14} className="spin" />
+                ) : (
+                  <ScanSearch size={14} />
+                )
+              }
             >
-              {t("Start using Squid", "开始使用 Squid")}
+              {security.scanning
+                ? t("Scanning…", "正在扫描…")
+                : t("Scan for malware", "扫描恶意软件")}
             </Button>
           </div>
         </footer>
@@ -367,7 +381,7 @@ function SetupRow({
       title={title}
       tags={
         <>
-          {optional ? <Badge>{t("optional", "可选")}</Badge> : null}
+          {optional ? <Badge>{t("Optional", "可选")}</Badge> : null}
           <Badge
             tone={
               state.tone === "ok"

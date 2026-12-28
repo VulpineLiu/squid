@@ -365,6 +365,7 @@ mod run {
                     Err(error) => (false, format!("无法启动 {program}：{error}")),
                 }
             };
+            cancel.check()?;
             result
                 .steps
                 .push(format!("{label} — {}", if ok { "完成" } else { "失败" }));

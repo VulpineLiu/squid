@@ -176,9 +176,7 @@ impl Platform for Linux {
                 continue;
             };
             for entry in entries.flatten() {
-                if cancel.is_cancelled() {
-                    break;
-                }
+                cancel.check()?;
                 let path = entry.path();
                 if path.extension().map(|e| e != "desktop").unwrap_or(true) {
                     continue;
@@ -228,7 +226,9 @@ impl Platform for Linux {
                     ..AppInfo::default()
                 });
             }
+            cancel.check()?;
         }
+        cancel.check()?;
 
         if let Some(list) = run(
             "flatpak",
@@ -267,6 +267,7 @@ impl Platform for Linux {
                 }
             }
         }
+        cancel.check()?;
         Ok(by_id.into_values().collect())
     }
 

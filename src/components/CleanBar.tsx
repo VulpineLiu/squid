@@ -52,10 +52,17 @@ export function CleanBar({
   /** false = the page renders the skipped-reason groups itself below. */
   showSkips?: boolean;
 }) {
-  const { t, lang } = useI18n();
+  const { t, lang, bin } = useI18n();
   const zh = lang === "zh";
   const unit = zh ? noun[0] : noun[1];
-  const binWord = mode === "trash" ? t("to the Recycle Bin", "移入回收站") : t("deleted for good", "彻底删除");
+  const binWord =
+    mode === "trash"
+      ? zh
+        ? `移入${bin}`
+        : bin === "Recycle Bin"
+          ? "to the Recycle Bin"
+          : "to the Trash"
+      : t("deleted for good", "彻底删除");
 
   // Honest cumulative state across the event stream: keep the last known
   // done/total (ticks), sum freed over unique deleted paths (two engine
@@ -180,7 +187,9 @@ export function CleanBar({
             </b>
             <small className="cleanbar-current">
               {progress?.subject
-                ? `${t("Current", "当前")}：${progress.subject}（${binWord}）`
+                ? zh
+                  ? `当前：${progress.subject}（${binWord}）`
+                  : `Current: ${progress.subject} (${binWord})`
                 : t("Preparing…", "准备中…")}
             </small>
           </div>
@@ -202,6 +211,10 @@ export function CleanBar({
   if (!outcome) return null;
   const partial = skipped.length > 0;
   const freed = outcome.freedAllocated || outcome.freed;
+  const historyNote =
+    mode === "trash"
+      ? t("undo from History", "可从「历史记录」还原")
+      : t("recorded in History", "已记入历史记录");
   return (
     <section className={`cleanbar ${partial ? "is-partial" : "is-done"}`} role="status">
       <div className="cleanbar-row">
@@ -221,9 +234,14 @@ export function CleanBar({
                 )}
           </b>
           <small>
-            {partial ? skipTally(skipped) : ""}
+            {partial ? skipTally(skipped, lang) : ""}
             {partial && spec.elapsedMs ? " · " : ""}
-            {spec.elapsedMs ? t(`took ${formatDuration(spec.elapsedMs)} · undo from History`, `用时 ${formatDuration(spec.elapsedMs)} · 可从「历史」撤销`) : t("undo from History", "可从「历史」撤销")}
+            {spec.elapsedMs
+              ? `${t(
+                  `took ${formatDuration(spec.elapsedMs, lang)}`,
+                  `用时 ${formatDuration(spec.elapsedMs, lang)}`,
+                )} · ${historyNote}`
+              : historyNote}
           </small>
         </div>
         {partial && showSkips ? (
@@ -232,7 +250,7 @@ export function CleanBar({
           </Button>
         ) : null}
         <Button variant="ghost" size="sm" onClick={onHistory}>
-          {t("Open history", "查看历史")}
+          {t("Open history", "打开历史记录")}
         </Button>
         <Button size="sm" onClick={onDismiss}>
           {auto

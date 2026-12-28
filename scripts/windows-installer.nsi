@@ -96,6 +96,8 @@ Function .onInit
     ${EndIf}
   ${EndIf}
 
+  ; An in-app update runs this installer with /S after Squid has already said it is
+  ; about to restart, and nobody is there to answer a box: go straight to the kill.
   ${If} ${FileExists} "$INSTDIR\squid-desktop.exe"
     FindWindow $0 "" "${APP_NAME}"
     ${If} $0 != 0
@@ -108,12 +110,16 @@ Function .onInit
 
   nsExec::Exec 'taskkill /IM squid-desktop.exe /F'
   Pop $0
+  ; taskkill returns once termination is requested; give Windows a moment to
+  ; release the mapped EXE before File tries to overwrite it.
+  Sleep 800
 FunctionEnd
 
 Function un.onInit
   SetShellVarContext current
   nsExec::Exec 'taskkill /IM squid-desktop.exe /F'
   Pop $0
+  Sleep 800
 FunctionEnd
 
 Section "Install"
@@ -155,7 +161,11 @@ Section "PostInstall"
     ReadRegStr $0 HKCU "${WEBVIEW_KEY}" "pv"
   ${EndIf}
   ${If} $0 == ""
-    MessageBox MB_OK|MB_ICONINFORMATION "$(webview_missing)"
+    ; A silent install comes from the in-app updater. A modal box there would wait
+    ; forever on a window the user never sees, so the note is for manual installs.
+    ${IfNot} ${Silent}
+      MessageBox MB_OK|MB_ICONINFORMATION "$(webview_missing)"
+    ${EndIf}
   ${EndIf}
 SectionEnd
 

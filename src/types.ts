@@ -5,7 +5,6 @@ export type PageId =
   | "applications"
   | "permissions"
   | "security"
-  | "widget"
   | "system"
   | "maintenance"
   | "history"

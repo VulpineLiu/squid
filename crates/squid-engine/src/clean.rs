@@ -47,6 +47,7 @@ pub fn scan(
     progress: &Progress,
     cancel: &CancelToken,
 ) -> squid_core::Result<ScanReport> {
+    cancel.check()?;
     let prepared = prepared_rules(engine, options);
     let updates_wanted =
         options.categories.is_empty() || options.categories.contains(&Category::UpdateInstallers);
@@ -57,16 +58,15 @@ pub fn scan(
     progress.tick(0, Some(prepared.len() as u64), None);
 
     let running = engine.platform().running_executables();
+    cancel.check()?;
     let mut report = ScanReport::default();
     let mut done = 0u64;
     let mut seen: HashMap<PathBuf, usize> = HashMap::new();
 
     for prepared_rule in &prepared {
-        if cancel.is_cancelled() {
-            return Err(SquidError::Cancelled);
-        }
+        cancel.check()?;
         let rule = &prepared_rule.rule;
-        let matches = prepared_rule.matches();
+        let matches = prepared_rule.matches_cancellable(cancel)?;
         done += 1;
         progress.tick(done, Some(prepared.len() as u64), None);
         if matches.is_empty() {
@@ -75,7 +75,9 @@ pub fn scan(
         }
         let running_conflict = rule_running_conflict(rule, &running);
         for matched in matches {
-            for item in items_for_match(rule, &matched.path, &matched.anchor) {
+            cancel.check()?;
+            for item in items_for_match(rule, &matched.path, &matched.anchor, cancel)? {
+                cancel.check()?;
                 if !passes_age(engine, rule, options, &item.path) {
                     continue;
                 }
@@ -135,9 +137,11 @@ pub fn scan(
     }
 
     if options.orphans {
+        cancel.check()?;
         match orphans(engine, cancel, progress) {
             Ok(extra) => {
                 for item in extra {
+                    cancel.check()?;
                     if seen.contains_key(&item.path) {
                         continue;
                     }
@@ -145,6 +149,7 @@ pub fn scan(
                     report.items.push(item);
                 }
             }
+            Err(SquidError::Cancelled) => return Err(SquidError::Cancelled),
             Err(err) if err.is_noteworthy() => progress.warning(err.to_string()),
             Err(_) => {}
         }
@@ -156,8 +161,12 @@ pub fn scan(
     let updates_wanted =
         options.categories.is_empty() || options.categories.contains(&Category::UpdateInstallers);
     if updates_wanted {
+        cancel.check()?;
         progress.phase("update-installers", "collecting stale update packages");
-        for item in crate::updates::collect(engine, cancel) {
+        let updates = crate::updates::collect(engine, cancel);
+        cancel.check()?;
+        for item in updates {
+            cancel.check()?;
             if seen.contains_key(&item.path) {
                 continue;
             }
@@ -178,8 +187,12 @@ pub fn scan(
     let ai_wanted =
         options.categories.is_empty() || options.categories.contains(&Category::AiTools);
     if ai_wanted {
+        cancel.check()?;
         progress.phase("ai", "collecting local AI models and caches");
-        for item in crate::ai::collect(engine, cancel) {
+        let ai_items = crate::ai::collect(engine, cancel);
+        cancel.check()?;
+        for item in ai_items {
+            cancel.check()?;
             if seen.contains_key(&item.path) {
                 continue;
             }
@@ -199,7 +212,9 @@ pub fn scan(
     let assets_wanted =
         options.categories.is_empty() || options.categories.contains(&Category::AppCaches);
     if assets_wanted {
+        cancel.check()?;
         for item in crate::assets::known_asset_rows() {
+            cancel.check()?;
             if seen.contains_key(&item.path) {
                 continue;
             }
@@ -250,17 +265,28 @@ pub fn rule_running_conflict(rule: &Rule, running: &[String]) -> Option<String> 
 }
 
 /// Turn one glob match into the items a rule actually wants deleted.
-fn items_for_match(rule: &Rule, path: &Path, anchor: &Path) -> Vec<CleanupItem> {
+fn items_for_match(
+    rule: &Rule,
+    path: &Path,
+    anchor: &Path,
+    cancel: &CancelToken,
+) -> squid_core::Result<Vec<CleanupItem>> {
+    cancel.check()?;
     let label = label_for(rule, path);
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
-        Err(_) => return Vec::new(),
+        Err(_) => return Ok(Vec::new()),
     };
     if meta.file_type().is_symlink() {
         // Symlinks get unlinked, never followed.
-        return vec![new_item(path.to_path_buf(), ItemKind::File, rule, label)];
+        return Ok(vec![new_item(
+            path.to_path_buf(),
+            ItemKind::File,
+            rule,
+            label,
+        )]);
     }
-    match rule.mode {
+    Ok(match rule.mode {
         squid_rules::RuleMode::Path => {
             let kind = if meta.is_dir() {
                 ItemKind::Path
@@ -271,7 +297,12 @@ fn items_for_match(rule: &Rule, path: &Path, anchor: &Path) -> Vec<CleanupItem> 
         }
         squid_rules::RuleMode::Contents => {
             if !meta.is_dir() {
-                return vec![new_item(path.to_path_buf(), ItemKind::File, rule, label)];
+                return Ok(vec![new_item(
+                    path.to_path_buf(),
+                    ItemKind::File,
+                    rule,
+                    label,
+                )]);
             }
             // Never offer the *contents* of a directory we are not allowed to
             // descend into one level below the anchor.
@@ -285,14 +316,19 @@ fn items_for_match(rule: &Rule, path: &Path, anchor: &Path) -> Vec<CleanupItem> 
         }
         squid_rules::RuleMode::Files => {
             if !meta.is_dir() {
-                return vec![new_item(path.to_path_buf(), ItemKind::File, rule, label)];
+                return Ok(vec![new_item(
+                    path.to_path_buf(),
+                    ItemKind::File,
+                    rule,
+                    label,
+                )]);
             }
-            list_files(path)
+            list_files(path, cancel)?
                 .into_iter()
                 .map(|file| new_item(file, ItemKind::File, rule, label.clone()))
                 .collect()
         }
-    }
+    })
 }
 
 fn new_item(path: PathBuf, kind: ItemKind, rule: &Rule, label: String) -> CleanupItem {
@@ -320,7 +356,8 @@ fn is_informative(name: &str) -> bool {
     name.chars().count() > 2 && !name.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
-fn list_files(dir: &Path) -> Vec<PathBuf> {
+fn list_files(dir: &Path, cancel: &CancelToken) -> squid_core::Result<Vec<PathBuf>> {
+    cancel.check()?;
     let mut out = Vec::new();
     let walker = walkdir::WalkDir::new(dir)
         .follow_links(false)
@@ -331,12 +368,13 @@ fn list_files(dir: &Path) -> Vec<PathBuf> {
             !entry.file_type().is_dir() || !entry.file_name().to_string_lossy().ends_with(".app")
         });
     for entry in walker.flatten() {
+        cancel.check()?;
         if entry.file_type().is_file() {
             out.push(entry.into_path());
         }
     }
     out.sort();
-    out
+    Ok(out)
 }
 
 fn passes_age(_engine: &Engine, rule: &Rule, options: &CleanOptions, path: &Path) -> bool {
@@ -361,6 +399,7 @@ fn measure(
     progress: &Progress,
     cancel: &CancelToken,
 ) -> squid_core::Result<()> {
+    cancel.check()?;
     if report.items.is_empty() {
         return Ok(());
     }
@@ -377,35 +416,34 @@ fn measure(
     // rayon worker threads, hence the mutex. Emissions are throttled to
     // ~10/s so the IPC stays a whisper while the walk screams.
     let meter = std::sync::Mutex::new((0u64, 0u64, std::time::Instant::now()));
-    let results: Vec<squid_core::fs::SizeInfo> =
-        measure_all(&targets, cancel, |index, completed, info| {
-            let emit_line = {
-                let mut guard = meter
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                guard.0 += info.files;
-                guard.1 += info.on_disk().as_u64();
-                if completed as u64 == total
-                    || guard.2.elapsed() >= std::time::Duration::from_millis(90)
-                {
-                    guard.2 = std::time::Instant::now();
-                    Some((guard.0, guard.1))
-                } else {
-                    None
-                }
-            };
-            if let Some((files, bytes)) = emit_line {
-                progress.publish(Event::Metered {
-                    files,
-                    bytes: Bytes(bytes),
-                });
+    let results = measure_all(&targets, cancel, |index, completed, info| {
+        let emit_line = {
+            let mut guard = meter
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.0 += info.files;
+            guard.1 += info.on_disk().as_u64();
+            if completed as u64 == total
+                || guard.2.elapsed() >= std::time::Duration::from_millis(90)
+            {
+                guard.2 = std::time::Instant::now();
+                Some((guard.0, guard.1))
+            } else {
+                None
             }
-            progress.tick(
-                completed as u64,
-                Some(total),
-                targets.get(index).map(|(path, _)| path.clone()),
-            );
-        });
+        };
+        if let Some((files, bytes)) = emit_line {
+            progress.publish(Event::Metered {
+                files,
+                bytes: Bytes(bytes),
+            });
+        }
+        progress.tick(
+            completed as u64,
+            Some(total),
+            targets.get(index).map(|(path, _)| path.clone()),
+        );
+    })?;
     if results.len() != report.items.len() {
         return Err(SquidError::Other(
             "measurement returned an unexpected number of results".into(),
@@ -481,6 +519,7 @@ pub fn orphans(
             continue;
         };
         for entry in entries.flatten() {
+            cancel.check()?;
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             let lower = name.to_lowercase();
@@ -656,6 +695,28 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| matches!(event, Event::Phase { .. })));
+    }
+
+    #[test]
+    fn cancelled_scan_returns_cancelled_before_collecting() {
+        let engine = Engine::new();
+        let progress = Progress::new();
+        let cancel = CancelToken::new();
+        cancel.cancel();
+
+        let error = scan(&engine, &CleanOptions::default(), &progress, &cancel)
+            .expect_err("a cancelled clean scan must not return a partial report");
+        assert!(matches!(error, SquidError::Cancelled));
+        assert!(progress.drain().is_empty());
+    }
+
+    #[test]
+    fn cancelled_file_listing_propagates_cancellation() {
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let error = list_files(Path::new("/tmp"), &cancel)
+            .expect_err("a cancelled file listing must not return partial results");
+        assert!(matches!(error, SquidError::Cancelled));
     }
 
     #[test]

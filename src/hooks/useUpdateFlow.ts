@@ -17,7 +17,7 @@ export interface UpdateFlow {
   clear: () => Promise<void>;
 }
 
-export function useUpdateFlow(feedUrl: string, autoCheck = true): UpdateFlow {
+export function useUpdateFlow(): UpdateFlow {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -88,6 +88,7 @@ export function useUpdateFlow(feedUrl: string, autoCheck = true): UpdateFlow {
 
   useEffect(() => {
     mounted.current = true;
+    // Rust keeps the last result, so a fresh window shows it without a request.
     void api
       .updateStatus()
       .then((last) => {
@@ -108,9 +109,8 @@ export function useUpdateFlow(feedUrl: string, autoCheck = true): UpdateFlow {
       .then((stop) => unlisteners.push(stop));
     void api
       .onUpdateStatus((next) => {
-        if (!mounted.current) return;
         statusRef.current = next;
-        setStatus(next);
+        if (mounted.current) setStatus(next);
       })
       .then((stop) => unlisteners.push(stop));
     return () => {
@@ -118,16 +118,6 @@ export function useUpdateFlow(feedUrl: string, autoCheck = true): UpdateFlow {
       unlisteners.forEach((stop) => stop());
     };
   }, [publish]);
-
-  useEffect(() => {
-    if (!feedUrl || !autoCheck) return;
-    // A startup check runs in Rust. This is a quiet fallback for builds whose
-    // first check is due but whose event was emitted before the webview mounted.
-    const timer = window.setTimeout(() => {
-      if (!statusRef.current) void check();
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [autoCheck, check, feedUrl]);
 
   return {
     status,

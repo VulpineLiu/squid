@@ -1,29 +1,79 @@
-/* The 桌面小工具 window content (index.html?view=widget): header bar with
- * settings + collapse, live panels, and a compact settings popover that
- * writes straight through to widget_set (broadcast keeps the main page in
- * sync). */
+/* 悬浮工具栏窗口（index.html?view=widget）：实时卡片、顶部设置入口，以及
+ * 双栏紧凑设置视图。所有改动都直接写入 widget_set。 */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import {
+  getCurrentWindow,
+  LogicalSize,
+  PhysicalPosition,
+} from "@tauri-apps/api/window";
+import { WidgetPanels, useHistory } from "../components/WidgetPanels";
+import { Select } from "../components/ui";
 import { api } from "../lib/api";
 import { messageFrom } from "../lib/format";
-import type { WidgetPrefs } from "../types";
-import { WidgetPanels, useHistory } from "../components/WidgetPanels";
-import type { SystemSnapshot } from "../types";
+import type {
+  Language,
+  SystemSnapshot,
+  WidgetCorner,
+  WidgetPrefs,
+} from "../types";
 
-const PANELS: { key: keyof WidgetPrefs; label: string }[] = [
-  { key: "panelRun", label: "运行状态" },
-  { key: "panelCpu", label: "CPU" },
-  { key: "panelNetwork", label: "网络" },
-  { key: "panelDisk", label: "存储读写" },
-  { key: "panelStorage", label: "存储空间" },
+type PanelKey =
+  | "panelRun"
+  | "panelCpu"
+  | "panelNetwork"
+  | "panelDisk"
+  | "panelStorage";
+
+const PANELS: { key: PanelKey; en: string; zh: string }[] = [
+  { key: "panelRun", en: "Status", zh: "运行状态" },
+  { key: "panelCpu", en: "CPU", zh: "CPU" },
+  { key: "panelNetwork", en: "Network", zh: "网络" },
+  { key: "panelDisk", en: "Disk I/O", zh: "存储读写" },
+  { key: "panelStorage", en: "Storage", zh: "存储空间" },
 ];
+
+const INTERVALS = [2_000, 5_000, 10_000];
+
+const CORNERS: { id: WidgetCorner; en: string; zh: string }[] = [
+  { id: "top-right", en: "Top right", zh: "右上角" },
+  { id: "top-left", en: "Top left", zh: "左上角" },
+  { id: "bottom-right", en: "Bottom right", zh: "右下角" },
+  { id: "bottom-left", en: "Bottom left", zh: "左下角" },
+];
+
+const IS_MACOS = /Mac/i.test(navigator.platform || navigator.userAgent);
+
+interface ManualDrag {
+  pointerId: number;
+  handle: HTMLElement;
+  startX: number;
+  startY: number;
+  latestX: number;
+  latestY: number;
+  origin: PhysicalPosition | null;
+  scale: number;
+  moved: boolean;
+}
 
 export function WidgetWindow() {
   const [prefs, setPrefs] = useState<WidgetPrefs | null>(null);
   const [snapshot, setSnapshot] = useState<SystemSnapshot | null>(null);
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [opacityDraft, setOpacityDraft] = useState<number | null>(null);
+  const [language, setLanguage] = useState<Language>(() =>
+    (navigator.language || "en").toLowerCase().startsWith("zh") ? "zh" : "en",
+  );
   const [history, bump] = useHistory();
   const windowRef = useRef(getCurrentWindow());
+  const opacityRef = useRef<number | null>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const dragStartRef = useRef(false);
+  const dragSequenceRef = useRef(0);
+  const manualDragRef = useRef<ManualDrag | null>(null);
+  const patchSequenceRef = useRef(0);
+  const zh = language === "zh";
+  const t = (en: string, text: string) => (zh ? text : en);
 
   useEffect(() => {
     // The window is transparent; punch through the app's opaque body paint.
@@ -36,8 +86,13 @@ export function WidgetWindow() {
     let stop: (() => void) | null = null;
     void api
       .widgetGet()
-      .then((view) => !cancelled && setPrefs(view.prefs))
-      .catch((reason) => console.error(messageFrom(reason)));
+      .then((view) => {
+        if (cancelled) return;
+        setPrefs(view.prefs);
+        setLanguage(view.language);
+        setError(null);
+      })
+      .catch((reason) => !cancelled && setError(messageFrom(reason)));
     void api
       .onWidgetSettings((next) => !cancelled && setPrefs(next))
       .then((unlisten) => {
@@ -50,13 +105,38 @@ export function WidgetWindow() {
     };
   }, []);
 
-  // Poll at the configured cadence. The widget never shows the per-process
-  // table, so it rides the light refresh, and an all-collapsed widget goes
-  // silent until the header is opened again.
-  const collapsed = Boolean(prefs?.collapsed);
-  const intervalMs = prefs?.intervalMs ?? 2000;
+  const retryLoad = () => {
+    setError(null);
+    void api
+      .widgetGet()
+      .then((view) => {
+        setPrefs(view.prefs);
+        setLanguage(view.language);
+      })
+      .catch((reason) => setError(messageFrom(reason)));
+  };
+
   useEffect(() => {
-    if (!prefs?.enabled || collapsed) return;
+    if (!open) return;
+    let live = true;
+    void api
+      .widgetGet()
+      .then((view) => {
+        if (live) setLanguage(view.language);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [open]);
+
+  // Settings replace the live cards, so there is nothing to sample while they
+  // are open. Closing the view immediately resumes with a fresh snapshot.
+  const collapsed = Boolean(prefs?.collapsed);
+  const intervalMs = prefs?.intervalMs ?? 2_000;
+  const hasPanels = Boolean(prefs && PANELS.some((panel) => prefs[panel.key]));
+  useEffect(() => {
+    if (!prefs?.enabled || collapsed || open || !hasPanels) return;
     let live = true;
     const tick = async () => {
       if (!live || document.hidden) return;
@@ -83,19 +163,51 @@ export function WidgetWindow() {
       live = false;
       window.clearInterval(timer);
     };
-  }, [bump, collapsed, intervalMs, prefs?.enabled]);
+  }, [bump, collapsed, hasPanels, intervalMs, open, prefs?.enabled]);
 
   const patch = useCallback((values: Parameters<typeof api.widgetSet>[0]) => {
-    void api
+    const sequence = ++patchSequenceRef.current;
+    setError(null);
+    return api
       .widgetSet(values)
-      .then(setPrefs)
-      .catch((reason) => console.error(messageFrom(reason)));
+      .then((next) => {
+        if (sequence === patchSequenceRef.current) setPrefs(next);
+        return next;
+      })
+      .catch((reason) => {
+        if (sequence === patchSequenceRef.current) {
+          opacityRef.current = null;
+          setOpacityDraft(null);
+          setError(messageFrom(reason));
+        }
+        return null;
+      });
   }, []);
 
-  // Last persisted drag position; null while the widget is corner-docked.
+  useEffect(() => {
+    if (opacityDraft !== null && prefs?.opacity === opacityDraft) {
+      opacityRef.current = null;
+      setOpacityDraft(null);
+    }
+  }, [opacityDraft, prefs?.opacity]);
+
+  const updateOpacity = (value: number) => {
+    opacityRef.current = value;
+    setOpacityDraft(value);
+  };
+
+  const commitOpacity = () => {
+    const value = opacityRef.current;
+    opacityRef.current = null;
+    if (value !== null && prefs && value !== prefs.opacity) {
+      void patch({ opacity: value });
+    }
+  };
+
+  // Last observed window position, used to distinguish a drag from a click.
   const lastPos = useRef<{ x: number; y: number } | null>(null);
 
-  // Grow/shrink the window to the stacked cards so transparent space never
+  // Grow/shrink the window to the visible view so transparent space never
   // eats desktop clicks (scrollHeight is CSS px == LogicalSize units).
   // Only an actual height change may call setSize/redock: setSize answers
   // with a resize event that re-arms the observer, and redock round-trips
@@ -121,7 +233,18 @@ export function WidgetWindow() {
             // Keep the widget anchored after the size change: redock runs
             // the backend maths, which re-corners a corner-docked widget and
             // keeps (clamped) a remembered drag spot — correct in both modes.
-            void api.widgetSet({ redock: true }).catch(() => undefined);
+            void api
+              .widgetSet({ redock: true })
+              .then(() => {
+                if (dragStartRef.current) return;
+                void windowRef.current
+                  ?.outerPosition()
+                  .then((position) => {
+                    if (!dragStartRef.current) lastPos.current = position;
+                  })
+                  .catch(() => undefined);
+              })
+              .catch(() => undefined);
           })
           .catch(() => {
             lastFit.current = 0;
@@ -137,26 +260,30 @@ export function WidgetWindow() {
     };
   }, [ready, collapsed, open]);
 
-  const toggleCollapsed = () => {
-    setOpen(false);
-    patch({ collapsed: !collapsed });
+  const toggleSettings = () => {
+    if (collapsed) {
+      void patch({ collapsed: false }).then((next) => {
+        if (next) setOpen(true);
+      });
+      return;
+    }
+    setOpen((value) => !value);
   };
 
-  // Persist a *real* drag after the pointer settles (the header is a native
-  // drag region, so poll once shortly after mouseup). Mere clicks must not
-  // pin the position: seed lastPos with the true current spot on mount, and
-  // only persist once the window has actually moved (≥5 px). An earlier bug
-  // let a click right after an RDP re-layout save the drifted mid-screen
-  // spot as "the user's chosen position" forever.
-  useEffect(() => {
-    void windowRef.current
-      ?.outerPosition()
-      .then((position) => {
-        lastPos.current = position;
-      })
-      .catch(() => undefined);
-    const onUp = () => {
+  const closeSettings = () => {
+    setOpen(false);
+    window.requestAnimationFrame(() => settingsButtonRef.current?.focus());
+  };
+
+  const toggleCollapsed = () => {
+    setOpen(false);
+    void patch({ collapsed: !collapsed });
+  };
+
+  const persistDragPosition = useCallback(
+    (sequence: number) => {
       window.setTimeout(() => {
+        if (sequence !== dragSequenceRef.current || dragStartRef.current) return;
         void windowRef.current
           ?.outerPosition()
           .then((position) => {
@@ -169,43 +296,213 @@ export function WidgetWindow() {
               return;
             }
             lastPos.current = position;
-            patch({ position: [position.x, position.y], keepPosition: true });
+            void patch({
+              position: [position.x, position.y],
+              keepPosition: true,
+            });
           })
           .catch(() => undefined);
       }, 350);
-    };
-    window.addEventListener("mouseup", onUp);
-    return () => window.removeEventListener("mouseup", onUp);
-  }, [patch]);
+    },
+    [patch],
+  );
 
-  if (!prefs) return <div className="widget widget-loading" />;
+  // Persist a *real* drag after the pointer settles (the header is a native
+  // drag region, so poll once shortly after mouseup). Mere clicks must not
+  // pin the position: seed lastPos with the true current spot on mount, and
+  // only persist once the window has actually moved (≥5 px). An earlier bug
+  // let a click right after an RDP re-layout save the drifted mid-screen
+  // spot as "the user's chosen position" forever.
+  useEffect(() => {
+    if (IS_MACOS) return;
+    void windowRef.current
+      ?.outerPosition()
+      .then((position) => {
+        lastPos.current = position;
+      })
+      .catch(() => undefined);
+    const onDown = (event: MouseEvent) => {
+      if (event.button !== 0) {
+        dragStartRef.current = false;
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      const interactive = Boolean(
+        target?.closest("button, input, select, textarea, a, label"),
+      );
+      dragStartRef.current = Boolean(
+        target && !interactive && target.closest("[data-tauri-drag-region]"),
+      );
+      if (dragStartRef.current) dragSequenceRef.current += 1;
+    };
+    const onUp = () => {
+      if (!dragStartRef.current) return;
+      dragStartRef.current = false;
+      persistDragPosition(dragSequenceRef.current);
+    };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("mouseup", onUp, true);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("mouseup", onUp, true);
+    };
+  }, [persistDragPosition]);
+
+  // Tao's native drag request can arrive after macOS has already dispatched
+  // the mouse-down, so it sees no current NSEvent and returns without moving.
+  // Drive the borderless window directly from physical pointer deltas there.
+  useEffect(() => {
+    if (!IS_MACOS) return;
+    const apply = (drag: ManualDrag) => {
+      if (!drag.origin) return;
+      const dx = Math.round((drag.latestX - drag.startX) * drag.scale);
+      const dy = Math.round((drag.latestY - drag.startY) * drag.scale);
+      if (!drag.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+      drag.moved = true;
+      void windowRef.current
+        ?.setPosition(new PhysicalPosition(drag.origin.x + dx, drag.origin.y + dy))
+        .catch(() => undefined);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (
+        !target ||
+        target.closest("button, input, select, textarea, a, label") ||
+        target.closest("[data-widget-drag-handle]") === null
+      ) {
+        return;
+      }
+      const handle = target.closest<HTMLElement>("[data-widget-drag-handle]");
+      if (!handle) return;
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      const drag: ManualDrag = {
+        pointerId: event.pointerId,
+        handle,
+        startX: event.screenX,
+        startY: event.screenY,
+        latestX: event.screenX,
+        latestY: event.screenY,
+        origin: null,
+        scale: window.devicePixelRatio || 1,
+        moved: false,
+      };
+      manualDragRef.current = drag;
+      dragStartRef.current = true;
+      dragSequenceRef.current += 1;
+      void windowRef.current
+        ?.outerPosition()
+        .then((origin) => {
+          if (manualDragRef.current !== drag) return;
+          drag.origin = origin;
+          apply(drag);
+        })
+        .catch(() => {
+          if (manualDragRef.current === drag) {
+            manualDragRef.current = null;
+            dragStartRef.current = false;
+          }
+        });
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      const drag = manualDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      event.preventDefault();
+      drag.latestX = event.screenX;
+      drag.latestY = event.screenY;
+      apply(drag);
+    };
+    const finish = (event: PointerEvent) => {
+      const drag = manualDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      if (drag.handle.hasPointerCapture(event.pointerId)) {
+        drag.handle.releasePointerCapture(event.pointerId);
+      }
+      manualDragRef.current = null;
+      dragStartRef.current = false;
+      if (drag.moved) persistDragPosition(dragSequenceRef.current);
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointermove", onPointerMove, true);
+    window.addEventListener("pointerup", finish, true);
+    window.addEventListener("pointercancel", finish, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointermove", onPointerMove, true);
+      window.removeEventListener("pointerup", finish, true);
+      window.removeEventListener("pointercancel", finish, true);
+      manualDragRef.current = null;
+      dragStartRef.current = false;
+      dragSequenceRef.current += 1;
+    };
+  }, [persistDragPosition]);
+
+  if (!prefs) {
+    return (
+      <div ref={rootRef} className="widget widget-window">
+        <div className="wd-card wd-empty wd-loading-card">
+          {error ? (
+            <>
+              <strong>
+                {t("Couldn't load the floating toolbar", "悬浮工具栏加载失败")}
+              </strong>
+              <span>{error}</span>
+              <button type="button" onClick={retryLoad}>
+                {t("Try again", "重试")}
+              </button>
+            </>
+          ) : (
+            <span>{t("Loading…", "读取中…")}</span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const opacity = opacityDraft ?? prefs.opacity;
+  const settingsVisible = open && !collapsed;
+
   return (
     <div
       ref={rootRef}
       className="widget widget-window"
-      style={{ opacity: (prefs.opacity ?? 100) / 100 }}
+      style={{ opacity: opacity / 100 }}
     >
-      <div className="wd-card wd-head" data-tauri-drag-region>
+      <div
+        className="wd-card wd-head"
+        data-widget-drag-handle
+        data-tauri-drag-region={IS_MACOS ? "false" : "deep"}
+      >
+        <div className="wd-head-title">
+          <span className="wd-head-dot" />
+          <strong>{t("Live monitor", "实时监控")}</strong>
+        </div>
+        <span className="wd-head-spacer" />
         <button
+          ref={settingsButtonRef}
           type="button"
-          className="wd-head-btn"
-          aria-label="小部件设置"
-          title="小部件设置"
-          onClick={() => setOpen((value) => !value)}
+          className={`wd-head-btn wd-head-settings ${settingsVisible ? "is-active" : ""}`}
+          aria-label={t("Floating toolbar settings", "悬浮工具栏设置")}
+          aria-expanded={settingsVisible}
+          aria-controls={settingsVisible ? "widget-settings-panel" : undefined}
+          title={t("Floating toolbar settings", "悬浮工具栏设置")}
+          onClick={toggleSettings}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <path d="M4 7h10M18 7h2M4 12h2M10 12h10M4 17h13" />
             <circle cx="16" cy="7" r="2" />
             <circle cx="8" cy="12" r="2" />
             <circle cx="19" cy="17" r="2" />
           </svg>
+          <span>{t("Settings", "设置")}</span>
         </button>
-        <span className="wd-head-spacer" />
         <button
           type="button"
           className={`wd-head-btn wd-chevron ${collapsed ? "is-collapsed" : ""}`}
-          aria-label={collapsed ? "展开" : "折叠"}
-          title={collapsed ? "展开" : "折叠"}
+          aria-label={collapsed ? t("Expand", "展开") : t("Collapse", "折叠")}
+          aria-expanded={!collapsed}
+          title={collapsed ? t("Expand", "展开") : t("Collapse", "折叠")}
           onClick={toggleCollapsed}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -214,46 +511,141 @@ export function WidgetWindow() {
         </button>
       </div>
 
-      {open && !collapsed ? (
-        <div className="wd-card wd-settings">
-          <h4>小部件设置</h4>
-          {PANELS.map((panel) => (
-            <div className="wd-set-row" key={panel.key}>
-              <span>{panel.label}</span>
-              <button
-                type="button"
-                className={`wd-set-toggle ${prefs[panel.key] ? "is-on" : ""}`}
-                role="switch"
-                aria-checked={Boolean(prefs[panel.key])}
-                aria-label={panel.label}
-                onClick={() => patch({ [panel.key]: !prefs[panel.key] })}
-              />
-            </div>
-          ))}
-          <div className="wd-set-row">
-            <span>不透明度</span>
-            <input
-              className="wd-range"
-              type="range"
-              min={90}
-              max={100}
-              value={prefs.opacity}
-              onChange={(event) => patch({ opacity: Number(event.target.value) })}
-            />
-          </div>
-          <button
-            type="button"
-            className="wd-close-line"
-            onClick={() => patch({ enabled: false })}
-          >
-            关闭小工具
-          </button>
+      {error && !settingsVisible ? (
+        <div className="wd-card wd-inline-error" role="alert">
+          {error}
         </div>
       ) : null}
 
-      {!collapsed ? (
-        <WidgetPanels snapshot={snapshot} prefs={prefs} history={history} zh />
-      ) : null}
+      {settingsVisible ? (
+        <div className="wd-card wd-settings" id="widget-settings-panel">
+          <div className="wd-settings-head">
+            <div>
+              <h4>{t("Floating toolbar settings", "悬浮工具栏设置")}</h4>
+              <span>{t("Changes save immediately", "更改会立即保存")}</span>
+            </div>
+            <button type="button" className="wd-settings-done" onClick={closeSettings}>
+              {t("Done", "完成")}
+            </button>
+          </div>
+
+          <div className="wd-settings-grid">
+            <section className="wd-settings-col">
+              <h5>{t("Visible panels", "显示面板")}</h5>
+              <div className="wd-panel-list">
+                {PANELS.map((panel) => (
+                  <div className="wd-set-row wd-panel-row" key={panel.key}>
+                    <span>{t(panel.en, panel.zh)}</span>
+                    <button
+                      type="button"
+                      className={`wd-set-toggle ${prefs[panel.key] ? "is-on" : ""}`}
+                      role="switch"
+                      aria-checked={prefs[panel.key]}
+                      aria-label={t(panel.en, panel.zh)}
+                      onClick={() => void patch({ [panel.key]: !prefs[panel.key] })}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="wd-settings-col">
+              <h5>{t("Appearance & behavior", "外观与行为")}</h5>
+              <label className="wd-field">
+                <span>
+                  {t("Opacity", "不透明度")} <b>{opacity}%</b>
+                </span>
+                <input
+                  className="wd-range"
+                  type="range"
+                  min={90}
+                  max={100}
+                  step={1}
+                  value={opacity}
+                  aria-label={t("Opacity", "不透明度")}
+                  onChange={(event) => updateOpacity(Number(event.target.value))}
+                  onPointerUp={commitOpacity}
+                  onKeyUp={commitOpacity}
+                  onBlur={commitOpacity}
+                />
+              </label>
+              <div className="wd-field">
+                <span>{t("Update interval", "更新频率")}</span>
+                <Select<number>
+                  value={prefs.intervalMs}
+                  options={INTERVALS.map((ms) => ({
+                    value: ms,
+                    label: t(`${ms / 1000}s`, `${ms / 1000} 秒`),
+                  }))}
+                  onChange={(intervalMs) => void patch({ intervalMs })}
+                  label={t("Update interval", "更新频率")}
+                  align="start"
+                  placement="up"
+                />
+              </div>
+              <div className="wd-field">
+                <span>{t("Dock corner", "停靠位置")}</span>
+                <Select<WidgetCorner>
+                  value={prefs.corner}
+                  options={CORNERS.map((corner) => ({
+                    value: corner.id,
+                    label: t(corner.en, corner.zh),
+                  }))}
+                  onChange={(corner) => void patch({ corner })}
+                  label={t("Dock corner", "停靠位置")}
+                  align="start"
+                  placement="up"
+                />
+              </div>
+              <div className="wd-set-row wd-compact-row">
+                <span>{t("Remember collapse", "折叠记忆")}</span>
+                <button
+                  type="button"
+                  className={`wd-set-toggle ${prefs.rememberCollapsed ? "is-on" : ""}`}
+                  role="switch"
+                  aria-checked={prefs.rememberCollapsed}
+                  aria-label={t("Remember collapse", "折叠记忆")}
+                  onClick={() =>
+                    void patch({ rememberCollapsed: !prefs.rememberCollapsed })
+                  }
+                />
+              </div>
+            </section>
+          </div>
+
+          {error ? (
+            <div className="wd-settings-error" role="alert">
+              {error}
+            </div>
+          ) : null}
+
+          <div className="wd-settings-footer">
+            <span>{t("Reopen from the tray after closing", "关闭后可从托盘重新打开")}</span>
+            <button
+              type="button"
+              className="wd-close-line"
+              onClick={() => void patch({ enabled: false })}
+            >
+              {t("Close floating toolbar", "关闭悬浮工具栏")}
+            </button>
+          </div>
+        </div>
+      ) : collapsed ? null : hasPanels ? (
+        <WidgetPanels snapshot={snapshot} prefs={prefs} history={history} zh={zh} />
+      ) : (
+        <div className="wd-card wd-empty">
+          <strong>{t("No panels shown yet", "还没有显示面板")}</strong>
+          <span>
+            {t(
+              "Open settings to choose what appears in the floating toolbar.",
+              "打开设置，选择要在悬浮工具栏中显示的内容。",
+            )}
+          </span>
+          <button type="button" onClick={() => setOpen(true)}>
+            {t("Open settings", "打开设置")}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
